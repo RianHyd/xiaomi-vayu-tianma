@@ -1,0 +1,43 @@
+--- a/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8150-xiaomi-vayu-common.dtsi
+@@ -217,6 +217,18 @@
+ 		pinctrl-0 = <&cam_vana_rear_en>;
+ 	};
+ 
++	/* Rear camera VCM autofocus supply, switched by TLMM gpio 24 */
++	cam_vaf_rear: cam-vaf-rear-regulator {
++		compatible = "regulator-fixed";
++		regulator-name = "cam_vaf_rear";
++		regulator-min-microvolt = <2800000>;
++		regulator-max-microvolt = <2800000>;
++		regulator-enable-ramp-delay = <135>;
++		enable-active-high;
++		gpio = <&tlmm 24 GPIO_ACTIVE_HIGH>;
++		vin-supply = <&vreg_bob>;
++	};
++
+ 	/* Digital core supply of the main IMX582, switched by TLMM gpio 59 */
+ 	cam_vdig_wide: cam-vdig-wide-regulator {
+ 		compatible = "regulator-fixed";
+@@ -1843,6 +1855,7 @@
+ 
+ 		rotation = <270>;
+ 		orientation = <1>; /* back-facing camera */
++		lens-focus = <&imx582_vcm>;
+ 
+ 		port {
+ 			imx582_ep: endpoint {
+@@ -1876,6 +1889,13 @@
+ 			};
+ 		};
+ 	};
++
++	/* Main camera (IMX582) autofocus VCM actuator (Dongwoon DW9800) */
++	imx582_vcm: vcm@c {
++		compatible = "dongwoon,dw9807-vcm";
++		reg = <0x0c>;
++		vdd-supply = <&cam_vaf_rear>;
++	};
+ };
+ 
+ &cci1 {

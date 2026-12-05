@@ -1,0 +1,87 @@
+--- a/drivers/media/i2c/dw9807-vcm.c
++++ b/drivers/media/i2c/dw9807-vcm.c
+@@ -7,6 +7,7 @@
+ #include <linux/iopoll.h>
+ #include <linux/module.h>
+ #include <linux/pm_runtime.h>
++#include <linux/regulator/consumer.h>
+ #include <media/v4l2-ctrls.h>
+ #include <media/v4l2-device.h>
+ 
+@@ -41,6 +42,7 @@
+ struct dw9807_device {
+ 	struct v4l2_ctrl_handler ctrls_vcm;
+ 	struct v4l2_subdev sd;
++	struct regulator *vdd;
+ 	u16 current_val;
+ };
+ 
+@@ -184,6 +186,13 @@
+ 	if (dw9807_dev == NULL)
+ 		return -ENOMEM;
+ 
++	dw9807_dev->vdd = devm_regulator_get_optional(&client->dev, "vdd");
++	if (IS_ERR(dw9807_dev->vdd)) {
++		if (PTR_ERR(dw9807_dev->vdd) != -ENODEV)
++			return PTR_ERR(dw9807_dev->vdd);
++		dw9807_dev->vdd = NULL;
++	}
++
+ 	v4l2_i2c_subdev_init(&dw9807_dev->sd, client, &dw9807_ops);
+ 	dw9807_dev->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
+ 	dw9807_dev->sd.internal_ops = &dw9807_int_ops;
+@@ -202,6 +211,13 @@
+ 	if (rval < 0)
+ 		goto err_cleanup;
+ 
++	if (dw9807_dev->vdd) {
++		rval = regulator_enable(dw9807_dev->vdd);
++		if (rval < 0)
++			goto err_cleanup;
++		usleep_range(10000, 12000);
++	}
++
+ 	pm_runtime_set_active(&client->dev);
+ 	pm_runtime_enable(&client->dev);
+ 	pm_runtime_idle(&client->dev);
+@@ -221,6 +237,8 @@
+ 	struct dw9807_device *dw9807_dev = sd_to_dw9807_vcm(sd);
+ 
+ 	pm_runtime_disable(&client->dev);
++	if (!pm_runtime_status_suspended(&client->dev) && dw9807_dev->vdd)
++		regulator_disable(dw9807_dev->vdd);
+ 
+ 	dw9807_subdev_cleanup(dw9807_dev);
+ }
+@@ -248,12 +266,13 @@
+ 
+ 	/* Power down */
+ 	ret = i2c_master_send(client, tx_data, sizeof(tx_data));
+-	if (ret < 0) {
++	if (ret < 0)
+ 		dev_err(&client->dev, "I2C write CTL fail ret = %d\n", ret);
+-		return ret;
+-	}
+ 
+-	return 0;
++	if (dw9807_dev->vdd)
++		regulator_disable(dw9807_dev->vdd);
++
++	return ret < 0 ? ret : 0;
+ }
+ 
+ /*
+@@ -270,6 +289,13 @@
+ 	const char tx_data[2] = { DW9807_CTL_ADDR, 0x00 };
+ 	int ret, val;
+ 
++	if (dw9807_dev->vdd) {
++		ret = regulator_enable(dw9807_dev->vdd);
++		if (ret < 0)
++			return ret;
++		usleep_range(10000, 12000);
++	}
++
+ 	/* Power on */
+ 	ret = i2c_master_send(client, tx_data, sizeof(tx_data));
+ 	if (ret < 0) {

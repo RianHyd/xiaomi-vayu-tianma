@@ -1,0 +1,589 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hehcker <nedokakaa@gmail.com>
+Date: Fri, 27 Nov 2026 19:24:46 +0200
+Subject: [PATCH 2/2] Add a libssc backend
+
+On Qualcomm devices whose sensors live in the Sensor Low Power Island
+there is no IIO device for SensorFW to read, so Android gets the sensor
+list but never any data. With -DWITH_SSC=ON the daemon reads the
+accelerometer, gyroscope, magnetometer, light and proximity sensors
+through libssc instead, keeping the SensorFW interface and units.
+
+Sensors are opened and closed with the async libssc calls, one at a
+time: the *_sync() ones iterate the default main context and re-enter
+the daemon. WAYDROID_SSC_MOUNT_MATRIX maps the accelerometer and
+gyroscope to the Android frame when the host changed their placement.
+---
+ CMakeLists.txt |  28 +++-
+ SensorFW.h     |  12 ++
+ SensorSSC.cpp  | 443 +++++++++++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 477 insertions(+), 6 deletions(-)
+ create mode 100644 SensorSSC.cpp
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index edd3dbf..ecf0067 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -14,15 +14,26 @@ pkg_check_modules(GLIB REQUIRED glib-2.0)
+ pkg_check_modules(GLIB_UTIL REQUIRED libglibutil)
+ pkg_check_modules(GBINDER REQUIRED libgbinder>=1.1.20)
+ 
++# Read the sensors from the Qualcomm Sensor Core (libssc) instead of SensorFW
++option(WITH_SSC "Use libssc instead of SensorFW" OFF)
++if(WITH_SSC)
++    pkg_check_modules(SSC REQUIRED libssc)
++endif()
++
+ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -g -pthread")
+ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g -pthread")
+ 
+-add_subdirectory(sensorfw-core)
++if(WITH_SSC)
++    set(BACKEND_SRCS SensorSSC.cpp)
++else()
++    add_subdirectory(sensorfw-core)
++    set(BACKEND_SRCS SensorFW.cpp)
++endif()
+ 
+ add_executable(
+     waydroid-sensord
+ 
+-    SensorFW.cpp
++    ${BACKEND_SRCS}
+     Sensors.cpp
+     service.cpp
+ )
+@@ -33,18 +44,23 @@ target_link_libraries(waydroid-sensord PUBLIC
+     ${GLIB_LDFLAGS} ${GLIB_LIBRARIES}
+     ${GLIB_UTIL_LDFLAGS} ${GLIB_UTIL_LIBRARIES}
+     ${GBINDER_LDFLAGS} ${GBINDER_LIBRARIES}
+-
+-    sensorfw-core
+ )
+ 
++if(WITH_SSC)
++    target_compile_definitions(waydroid-sensord PUBLIC WAYDROID_SENSORS_SSC)
++    target_link_libraries(waydroid-sensord PUBLIC ${SSC_LDFLAGS} ${SSC_LIBRARIES})
++    target_include_directories(waydroid-sensord PUBLIC ${SSC_INCLUDE_DIRS})
++else()
++    target_link_libraries(waydroid-sensord PUBLIC sensorfw-core)
++    target_include_directories(waydroid-sensord PUBLIC sensorfw-core/include)
++endif()
++
+ target_include_directories(waydroid-sensord PUBLIC
+     ${GIO_INCLUDE_DIRS}
+     ${GIO_UNIX_INCLUDE_DIRS}
+     ${GLIB_INCLUDE_DIRS}
+     ${GLIB_UTIL_INCLUDE_DIRS}
+     ${GBINDER_INCLUDE_DIRS}
+-
+-    sensorfw-core/include
+ )
+ 
+ install(TARGETS waydroid-sensord RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+diff --git a/SensorFW.h b/SensorFW.h
+index 0bad2bc..7c00a71 100644
+--- a/SensorFW.h
++++ b/SensorFW.h
+@@ -19,6 +19,7 @@
+ #ifndef SENSORHW_H_
+ #define SENSORHW_H_
+ 
++#ifndef WAYDROID_SENSORS_SSC
+ #include <plugins/sensorfw_accelerometer_sensor.h>
+ #include <plugins/sensorfw_gyroscope_sensor.h>
+ #include <plugins/sensorfw_humidity_sensor.h>
+@@ -29,7 +30,10 @@
+ #include <plugins/sensorfw_proximity_sensor.h>
+ #include <plugins/sensorfw_stepcounter_sensor.h>
+ #include <plugins/sensorfw_temperature_sensor.h>
++#endif
+ 
++
++#include <stdint.h>
+ #include <vector>
+ 
+ namespace waydroid {
+@@ -95,6 +99,7 @@ static const char* _SensorIdToName(int id) {
+     return "<UNKNOWN>";
+ }
+ 
++#ifndef WAYDROID_SENSORS_SSC
+ typedef struct {
+     /* General */
+     gboolean sensorAvailable[MAX_NUM_SENSORS];
+@@ -124,6 +129,9 @@ typedef struct {
+     TimedUnsigned stepcounter_event;
+     TimedUnsigned temperature_event;
+ } SensorData;
++#else
++struct SscData;
++#endif
+ 
+ typedef void (*sensor_event_cb_t)(void *userdata, int id);
+ 
+@@ -151,8 +159,12 @@ struct SensorFW {
+     int GetTemperatureEvent(uint64_t *ts, unsigned *value);
+ 
+ private:
++#ifndef WAYDROID_SENSORS_SSC
+     SensorData *data;
+     std::vector<waydroid::core::HandlerRegistration> mRegistrations;
++#else
++    SscData *data;
++#endif
+     int64_t mPeriodNs[MAX_NUM_SENSORS] = {};
+ };
+ 
+diff --git a/SensorSSC.cpp b/SensorSSC.cpp
+new file mode 100644
+index 0000000..8871196
+--- /dev/null
++++ b/SensorSSC.cpp
+@@ -0,0 +1,443 @@
++/*
++ * Copyright © 2026 Waydroid Project.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 3,
++ * as published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/*
++ * SensorFW backend replacement for Qualcomm devices whose sensors live in
++ * the Sensor Low Power Island and are only reachable through the Qualcomm
++ * Sensor Core (libssc), not through IIO. It keeps the SensorFW interface and
++ * its units (mG, mdps, nT, lux, microseconds), so Sensors.cpp is unchanged.
++ *
++ * The SSC reports in the frame given by its placement registry. If the
++ * host has changed the placement of the accelerometer/gyroscope (e.g. for
++ * iio-sensor-proxy), WAYDROID_SSC_MOUNT_MATRIX="x1,y1,z1;x2,y2,z2;x3,y3,z3"
++ * maps it back to the Android device frame for both.
++ *
++ * libssc's *_sync() calls iterate the default main context until they are
++ * done, which re-enters this code; only its async open/close are used, one
++ * at a time, from the main loop.
++ */
++
++#include "SensorFW.h"
++
++#include <errno.h>
++#include <time.h>
++#include <cmath>
++#include <cstdio>
++#include <cstring>
++
++#include <gio/gio.h>
++#include <gutil_log.h>
++
++extern "C" {
++#include <libssc.h>
++#include <libssc-sensor-magnetometer.h>
++}
++
++namespace waydroid {
++
++struct SscEvent {
++    uint64_t ts;
++    float x, y, z;
++    unsigned value;
++    bool isNear;
++};
++
++struct SscData {
++    SSCSensor *sensor[MAX_NUM_SENSORS];
++    gulong handler[MAX_NUM_SENSORS];
++    gboolean opened[MAX_NUM_SENSORS];
++    /* the state an open/close failed to reach, +1; 0 = none */
++    int failed[MAX_NUM_SENSORS];
++    gboolean eventEnable[MAX_NUM_SENSORS];
++    SscEvent event[MAX_NUM_SENSORS];
++
++    /* one open/close at a time */
++    gboolean busy;
++    int busySlot;
++    gboolean busyWant;
++    guint kickSource;
++
++    float matrix[3][3];
++
++    sensor_event_cb_t cb;
++    void *userdata;
++};
++
++static void parse_matrix(SscData *d)
++{
++    const char *env = g_getenv("WAYDROID_SSC_MOUNT_MATRIX");
++    float m[3][3];
++
++    for (int i = 0; i < 3; i++)
++        for (int j = 0; j < 3; j++)
++            d->matrix[i][j] = i == j ? 1.0f : 0.0f;
++
++    if (!env)
++        return;
++    if (sscanf(env, "%f,%f,%f;%f,%f,%f;%f,%f,%f",
++               &m[0][0], &m[0][1], &m[0][2], &m[1][0], &m[1][1], &m[1][2],
++               &m[2][0], &m[2][1], &m[2][2]) != 9) {
++        GERR("Invalid WAYDROID_SSC_MOUNT_MATRIX '%s', using identity", env);
++        return;
++    }
++    memcpy(d->matrix, m, sizeof(m));
++    GINFO("Accelerometer/gyroscope mount matrix: %s", env);
++}
++
++static void apply_matrix(const SscData *d, float *x, float *y, float *z)
++{
++    float v[3] = { *x, *y, *z };
++
++    *x = d->matrix[0][0] * v[0] + d->matrix[0][1] * v[1] + d->matrix[0][2] * v[2];
++    *y = d->matrix[1][0] * v[0] + d->matrix[1][1] * v[1] + d->matrix[1][2] * v[2];
++    *z = d->matrix[2][0] * v[0] + d->matrix[2][1] * v[1] + d->matrix[2][2] * v[2];
++}
++
++static uint64_t now_us()
++{
++    struct timespec ts;
++    clock_gettime(CLOCK_BOOTTIME, &ts);
++    return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
++}
++
++/* The magnetometer serves both magnetic field handles */
++static int sensor_slot(int id)
++{
++    return id == ID_MAGNETIC_FIELD_UNCALIBRATED ? ID_MAGNETIC_FIELD : id;
++}
++
++static void report(SscData *d, int id)
++{
++    d->event[id].ts = now_us();
++    if (d->cb)
++        d->cb(d->userdata, id);
++}
++
++static void accelerometer_cb(SSCSensorAccelerometer *, gfloat x, gfloat y, gfloat z, gpointer user_data)
++{
++    SscData *d = (SscData *)user_data;
++    apply_matrix(d, &x, &y, &z);
++    /* m/s^2 -> mG */
++    d->event[ID_ACCELEROMETER].x = x * 1000.0f / 9.80665f;
++    d->event[ID_ACCELEROMETER].y = y * 1000.0f / 9.80665f;
++    d->event[ID_ACCELEROMETER].z = z * 1000.0f / 9.80665f;
++    report(d, ID_ACCELEROMETER);
++}
++
++static void gyroscope_cb(SSCSensorGyroscope *, gfloat x, gfloat y, gfloat z, gpointer user_data)
++{
++    SscData *d = (SscData *)user_data;
++    apply_matrix(d, &x, &y, &z);
++    /* rad/s -> mdps */
++    d->event[ID_GYROSCOPE].x = x * 180000.0f / (float)M_PI;
++    d->event[ID_GYROSCOPE].y = y * 180000.0f / (float)M_PI;
++    d->event[ID_GYROSCOPE].z = z * 180000.0f / (float)M_PI;
++    report(d, ID_GYROSCOPE);
++}
++
++static void magnetometer_cb(SSCSensorMagnetometer *, gfloat x, gfloat y, gfloat z, gpointer user_data)
++{
++    SscData *d = (SscData *)user_data;
++    /* uT -> nT */
++    d->event[ID_MAGNETIC_FIELD].x = x * 1000.0f;
++    d->event[ID_MAGNETIC_FIELD].y = y * 1000.0f;
++    d->event[ID_MAGNETIC_FIELD].z = z * 1000.0f;
++    report(d, ID_MAGNETIC_FIELD);
++}
++
++static void light_cb(SSCSensorLight *, gfloat intensity, gpointer user_data)
++{
++    SscData *d = (SscData *)user_data;
++    d->event[ID_LIGHT].value = intensity > 0 ? (unsigned)lroundf(intensity) : 0;
++    report(d, ID_LIGHT);
++}
++
++static void proximity_cb(SSCSensorProximity *, gboolean near, gpointer user_data)
++{
++    SscData *d = (SscData *)user_data;
++    d->event[ID_PROXIMITY].isNear = near;
++    d->event[ID_PROXIMITY].value = near ? 0 : 5;
++    report(d, ID_PROXIMITY);
++}
++
++static gboolean wanted(const SscData *d, int slot)
++{
++    if (slot == ID_MAGNETIC_FIELD)
++        return d->eventEnable[ID_MAGNETIC_FIELD] ||
++               d->eventEnable[ID_MAGNETIC_FIELD_UNCALIBRATED];
++    return d->eventEnable[slot];
++}
++
++static gboolean kick(gpointer user_data);
++
++static void op_done(GObject *source, GAsyncResult *res, gpointer user_data)
++{
++    SscData *d = (SscData *)user_data;
++    int slot = d->busySlot;
++    gboolean want = d->busyWant;
++    g_autoptr(GError) error = NULL;
++    gboolean ok;
++
++#define FINISH(type, TYPE) \
++    (want ? ssc_sensor_##type##_open_finish(SSC_SENSOR_##TYPE(source), res, &error) \
++          : ssc_sensor_##type##_close_finish(SSC_SENSOR_##TYPE(source), res, &error))
++    switch (slot) {
++    case ID_ACCELEROMETER: ok = FINISH(accelerometer, ACCELEROMETER); break;
++    case ID_GYROSCOPE: ok = FINISH(gyroscope, GYROSCOPE); break;
++    case ID_LIGHT: ok = FINISH(light, LIGHT); break;
++    case ID_MAGNETIC_FIELD: ok = FINISH(magnetometer, MAGNETOMETER); break;
++    case ID_PROXIMITY: ok = FINISH(proximity, PROXIMITY); break;
++    default: ok = FALSE; break;
++    }
++#undef FINISH
++    if (ok) {
++        d->opened[slot] = want;
++        d->failed[slot] = 0;
++        GINFO("SSC %s %s", _SensorIdToName(slot), want ? "opened" : "closed");
++    } else {
++        d->failed[slot] = want + 1;
++        GERR("Failed to %s SSC %s: %s", want ? "open" : "close",
++             _SensorIdToName(slot), error ? error->message : "unknown error");
++    }
++
++    d->busy = FALSE;
++    kick(d);
++}
++
++/* Start the next open/close that is needed, if none is running */
++static gboolean kick(gpointer user_data)
++{
++    SscData *d = (SscData *)user_data;
++
++    d->kickSource = 0;
++    if (d->busy)
++        return G_SOURCE_REMOVE;
++
++    for (int slot = 0; slot < MAX_NUM_SENSORS; slot++) {
++        gboolean want = wanted(d, slot);
++
++        if (!d->sensor[slot] || want == d->opened[slot] ||
++            d->failed[slot] == want + 1)
++            continue;
++
++        d->busy = TRUE;
++        d->busySlot = slot;
++        d->busyWant = want;
++#define START(type, TYPE) \
++        (want ? ssc_sensor_##type##_open(SSC_SENSOR_##TYPE(d->sensor[slot]), NULL, op_done, d) \
++              : ssc_sensor_##type##_close(SSC_SENSOR_##TYPE(d->sensor[slot]), NULL, op_done, d))
++        switch (slot) {
++        case ID_ACCELEROMETER: START(accelerometer, ACCELEROMETER); break;
++        case ID_GYROSCOPE: START(gyroscope, GYROSCOPE); break;
++        case ID_LIGHT: START(light, LIGHT); break;
++        case ID_MAGNETIC_FIELD: START(magnetometer, MAGNETOMETER); break;
++        case ID_PROXIMITY: START(proximity, PROXIMITY); break;
++        }
++#undef START
++        break;
++    }
++    return G_SOURCE_REMOVE;
++}
++
++/* Android activates sensors with the device lock held: defer to the main loop */
++static void schedule_update(SscData *d, int id)
++{
++    d->failed[sensor_slot(id)] = 0;
++    if (!d->kickSource)
++        d->kickSource = g_idle_add(kick, d);
++}
++
++static SSCSensor *create(int id, GError **error)
++{
++    switch (id) {
++    case ID_ACCELEROMETER:
++        return SSC_SENSOR(ssc_sensor_accelerometer_new_sync(NULL, error));
++    case ID_GYROSCOPE:
++        return SSC_SENSOR(ssc_sensor_gyroscope_new_sync(NULL, error));
++    case ID_LIGHT:
++        return SSC_SENSOR(ssc_sensor_light_new_sync(NULL, error));
++    case ID_MAGNETIC_FIELD:
++        return SSC_SENSOR(ssc_sensor_magnetometer_new_sync(NULL, error));
++    case ID_PROXIMITY:
++        return SSC_SENSOR(ssc_sensor_proximity_new_sync(NULL, error));
++    default:
++        return NULL;
++    }
++}
++
++SensorFW::SensorFW()
++    : data(nullptr) {
++    static const int ids[] = {
++        ID_ACCELEROMETER, ID_GYROSCOPE, ID_LIGHT, ID_MAGNETIC_FIELD, ID_PROXIMITY,
++    };
++
++    data = g_new0(SscData, 1);
++    parse_matrix(data);
++
++    for (int id : ids) {
++        g_autoptr(GError) error = NULL;
++
++        data->sensor[id] = create(id, &error);
++        if (!data->sensor[id]) {
++            GINFO("No SSC %s: %s", _SensorIdToName(id),
++                  error ? error->message : "unknown error");
++            continue;
++        }
++        GINFO("Found SSC %s", _SensorIdToName(id));
++    }
++}
++
++void SensorFW::RegisterSensors(sensor_event_cb_t cb, void *userdata) {
++    data->cb = cb;
++    data->userdata = userdata;
++
++    if (data->sensor[ID_ACCELEROMETER])
++        data->handler[ID_ACCELEROMETER] = g_signal_connect(data->sensor[ID_ACCELEROMETER],
++            "measurement", G_CALLBACK(accelerometer_cb), data);
++    if (data->sensor[ID_GYROSCOPE])
++        data->handler[ID_GYROSCOPE] = g_signal_connect(data->sensor[ID_GYROSCOPE],
++            "measurement", G_CALLBACK(gyroscope_cb), data);
++    if (data->sensor[ID_LIGHT])
++        data->handler[ID_LIGHT] = g_signal_connect(data->sensor[ID_LIGHT],
++            "measurement", G_CALLBACK(light_cb), data);
++    if (data->sensor[ID_MAGNETIC_FIELD])
++        data->handler[ID_MAGNETIC_FIELD] = g_signal_connect(data->sensor[ID_MAGNETIC_FIELD],
++            "measurement", G_CALLBACK(magnetometer_cb), data);
++    if (data->sensor[ID_PROXIMITY])
++        data->handler[ID_PROXIMITY] = g_signal_connect(data->sensor[ID_PROXIMITY],
++            "measurement", G_CALLBACK(proximity_cb), data);
++}
++
++bool SensorFW::IsSensorAvailable(int id) {
++    if (!ID_CHECK(id))
++        return false;
++    return data->sensor[sensor_slot(id)] != NULL;
++}
++
++bool SensorFW::IsSensorEventEnable(int id) {
++    if (!IsSensorAvailable(id))
++        return false;
++    return data->eventEnable[id];
++}
++
++int SensorFW::EnableSensorEvents(int id) {
++    if (!IsSensorAvailable(id))
++        return -ENODEV;
++    data->eventEnable[id] = TRUE;
++    schedule_update(data, id);
++    return 0;
++}
++
++int SensorFW::DisableSensorEvents(int id) {
++    if (!IsSensorAvailable(id))
++        return -ENODEV;
++    data->eventEnable[id] = FALSE;
++    schedule_update(data, id);
++    return 0;
++}
++
++/* The SSC streams at the rate its registry gives; Android drops the rest */
++int SensorFW::SetSamplingPeriod(int id, int64_t period_ns) {
++    if (!IsSensorAvailable(id))
++        return -ENODEV;
++    mPeriodNs[id] = period_ns;
++    return 0;
++}
++
++int SensorFW::GetMinDelay(int id) {
++    if (!IsSensorAvailable(id))
++        return 0;
++    switch (id) {
++    case ID_ACCELEROMETER:
++    case ID_GYROSCOPE:
++        return 10000;
++    case ID_MAGNETIC_FIELD:
++    case ID_MAGNETIC_FIELD_UNCALIBRATED:
++        return 20000;
++    default:
++        return 0;
++    }
++}
++
++int SensorFW::GetAccelerometerEvent(uint64_t *ts, float *x, float *y, float *z) {
++    if (!IsSensorEventEnable(ID_ACCELEROMETER))
++        return -EPERM;
++    const SscEvent &e = data->event[ID_ACCELEROMETER];
++    *ts = e.ts; *x = e.x; *y = e.y; *z = e.z;
++    return 0;
++}
++
++int SensorFW::GetGyroscopeEvent(uint64_t *ts, float *x, float *y, float *z) {
++    if (!IsSensorEventEnable(ID_GYROSCOPE))
++        return -EPERM;
++    const SscEvent &e = data->event[ID_GYROSCOPE];
++    *ts = e.ts; *x = e.x; *y = e.y; *z = e.z;
++    return 0;
++}
++
++int SensorFW::GetHumidityEvent(uint64_t *, unsigned *) {
++    return -ENODEV;
++}
++
++int SensorFW::GetLightEvent(uint64_t *ts, unsigned *value) {
++    if (!IsSensorEventEnable(ID_LIGHT))
++        return -EPERM;
++    *ts = data->event[ID_LIGHT].ts;
++    *value = data->event[ID_LIGHT].value;
++    return 0;
++}
++
++/* The SSC magnetometer is calibrated; report it for both handles */
++int SensorFW::GetMagnetometerEvent(uint64_t *ts, int *x, int *y, int *z,
++        int *rx, int *ry, int *rz, int *level) {
++    if (!IsSensorEventEnable(ID_MAGNETIC_FIELD) &&
++        !IsSensorEventEnable(ID_MAGNETIC_FIELD_UNCALIBRATED))
++        return -EPERM;
++    const SscEvent &e = data->event[ID_MAGNETIC_FIELD];
++    *ts = e.ts;
++    *x = *rx = (int)lroundf(e.x);
++    *y = *ry = (int)lroundf(e.y);
++    *z = *rz = (int)lroundf(e.z);
++    *level = 3;
++    return 0;
++}
++
++int SensorFW::GetOrientationEvent(uint64_t *, int *) {
++    return -ENODEV;
++}
++
++int SensorFW::GetPressureEvent(uint64_t *, unsigned *) {
++    return -ENODEV;
++}
++
++int SensorFW::GetProximityEvent(uint64_t *ts, unsigned *value, bool *isNear) {
++    if (!IsSensorEventEnable(ID_PROXIMITY))
++        return -EPERM;
++    *ts = data->event[ID_PROXIMITY].ts;
++    *value = data->event[ID_PROXIMITY].value;
++    *isNear = data->event[ID_PROXIMITY].isNear;
++    return 0;
++}
++
++int SensorFW::GetStepcounterEvent(uint64_t *, unsigned *) {
++    return -ENODEV;
++}
++
++int SensorFW::GetTemperatureEvent(uint64_t *, unsigned *) {
++    return -ENODEV;
++}
++
++}  // namespace waydroid
+-- 
+2.56.1
+

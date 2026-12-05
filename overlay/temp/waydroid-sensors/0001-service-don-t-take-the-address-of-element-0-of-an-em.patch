@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hehcker <nedokakaa@gmail.com>
+Date: Fri, 27 Nov 2026 19:24:46 +0200
+Subject: [PATCH 1/2] service: don't take the address of element 0 of an empty
+ vector
+
+The sensor list in the poll reply is always empty, and so is the event
+list when the daemon is shutting down. &vec[0] on an empty vector is
+undefined, and with _GLIBCXX_ASSERTIONS (Alpine) it aborts the daemon on
+the first poll reply, leaving Android waiting for its sensor HAL forever.
+Use data() instead.
+---
+ service.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/service.cpp b/service.cpp
+index 0ca659f..52b85be 100644
+--- a/service.cpp
++++ b/service.cpp
+@@ -109,7 +109,7 @@ app_async_resp(
+     GBinderWriter writer;
+ 
+     std::vector<sensors_event_t> event_vec = resp->service->poll(resp->maxCount, &err);
+-    sensors_event_t *event = &event_vec[0];
++    sensors_event_t *event = event_vec.data();
+     int event_len = event_vec.size();
+ 
+     gbinder_local_reply_init_writer(resp->reply, &writer);
+@@ -117,7 +117,7 @@ app_async_resp(
+     gbinder_writer_append_hidl_vec(&writer, (void *)event, event_len, sizeof(sensors_event_t));
+ 
+     std::vector<sensor_t> sensors_vec;
+-    sensor_t *sensors = &sensors_vec[0];
++    sensor_t *sensors = sensors_vec.data();
+     int sensors_len = sensors_vec.size();
+     gbinder_writer_append_hidl_vec(&writer, (void *)sensors, sensors_len, sizeof(sensor_t));
+ 
+-- 
+2.56.1
+

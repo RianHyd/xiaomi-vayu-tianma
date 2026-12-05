@@ -1,0 +1,47 @@
+pkgname=qcom-va-driver
+_commit="ee8622c18e59288f0c042e492f3de7ab1f0a27ef"
+pkgver=1.1.1_git20261125
+pkgrel=0
+pkgdesc="VA-API driver for the Qualcomm Iris video codec"
+url="https://github.com/radxa-pkg/qcom-va-driver"
+arch="aarch64"
+license="MIT"
+makedepends="
+	glslang
+	libdrm-dev
+	libva-dev
+	mesa-dev
+	meson
+	vulkan-headers
+	vulkan-loader-dev
+	"
+source="$pkgname-$_commit.tar.gz::https://github.com/radxa-pkg/qcom-va-driver/archive/$_commit.tar.gz
+	0001-build-provide-versioned-libva-entry-points.patch
+	0002-feat-encoder-work-without-a-peak-bitrate-control.patch
+	0003-feat-encoder-accept-portrait-sizes.patch
+	"
+builddir="$srcdir/$pkgname-$_commit"
+options="!check" # needs the hardware
+
+build() {
+	abuild-meson \
+		-Db_lto=true \
+		-Dcdsp_vpp=disabled \
+		-Dgpu_copy=enabled \
+		-Dvulkan_vpp=enabled \
+		-Dvpp_backend=vulkan \
+		-Dv4l2_symlink=false \
+		. output
+	meson compile -C output
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+}
+
+sha512sums="
+8354cdbb240e4ca4290dd685407a2d7aef7fbb61820ba446f87d34995afae448c11f873dc1462027e2cb498cadbd84dfc47c918ca9de410c2457f3714a483fd9  qcom-va-driver-ee8622c18e59288f0c042e492f3de7ab1f0a27ef.tar.gz
+3d60e4efe0f8a7e438c4218b0392ebe6d3a11d4d418b40a02292d515b8169eb9bbe4ddc13130e1065ae35d9619f80651c2b4db85750bb3f94897c684dd19724b  0001-build-provide-versioned-libva-entry-points.patch
+6e9de6096a7037ee7dbe91ebb613958ecf3859763358360128f5b5ecb3b1742cfb70b96596aac38648c18afbe0320302e92301437d3bfce47029133bf771395d  0002-feat-encoder-work-without-a-peak-bitrate-control.patch
+dde3cb28311c0a9050d5f394622c407c279ec6e8e0357799954637b751923ad172e6e42fd66b350fd1950f12af835562d0e6aeaeba4b4d5d2f16eea1bbff0a3d  0003-feat-encoder-accept-portrait-sizes.patch
+"

@@ -1,0 +1,152 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hehcker <nedokakaa@gmail.com>
+Date: Wed, 4 Nov 2026 18:21:46 +0200
+Subject: [PATCH 100/101] shared-qmi: pick the primary SIM slot by the primary
+ GW session
+
+On multi-SIM standby modems (e.g. SM8150 in dual SIM dual standby) both
+physical slots are active. load_sim_slots() took the last active slot as
+the primary one, while the SIM data (ICCID, IMSI) is read through the
+primary GW provisioning session, which usually sits on the first slot
+(msm-modem-uim-selection selects the first slot with a card). On enable
+the ICCID read through the session never matched the primary SIM object,
+the modem was treated as SIM-swapped and reprobed forever, so with two
+SIMs inserted no modem ever showed up.
+
+Keep the first active slot and, if more than one slot is active, ask
+UIM Get Card Status which logical slot the primary GW session is on.
+---
+ src/mm-shared-qmi.c | 89 ++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 87 insertions(+), 2 deletions(-)
+
+diff --git a/src/mm-shared-qmi.c b/src/mm-shared-qmi.c
+index f578d87..d447c38 100644
+--- a/src/mm-shared-qmi.c
++++ b/src/mm-shared-qmi.c
+@@ -3303,6 +3303,8 @@ mm_shared_qmi_load_carrier_config (MMIfaceModem        *self,
+ typedef struct {
+     QmiClientUim *client_uim;
+     GPtrArray    *sim_slots;
++    GArray       *physical_slots;
++    guint         n_active_slots;
+     guint         active_slot_number;
+     guint         active_logical_id;
+ } LoadSimSlotsContext;
+@@ -3311,6 +3313,7 @@ static void
+ load_sim_slots_context_free (LoadSimSlotsContext *ctx)
+ {
+     g_clear_pointer (&ctx->sim_slots, g_ptr_array_unref);
++    g_clear_pointer (&ctx->physical_slots, g_array_unref);
+     g_clear_object (&ctx->client_uim);
+     g_slice_free (LoadSimSlotsContext, ctx);
+ }
+@@ -3343,6 +3346,67 @@ mm_shared_qmi_load_sim_slots_finish (MMIfaceModem  *self,
+     return TRUE;
+ }
+ 
++static void
++uim_get_card_status_primary_ready (QmiClientUim *client,
++                                   GAsyncResult *res,
++                                   GTask        *task)
++{
++    g_autoptr(QmiMessageUimGetCardStatusOutput) output = NULL;
++    g_autoptr(GError)    error = NULL;
++    LoadSimSlotsContext *ctx;
++    MMIfaceModem        *self;
++    guint16              index_gw_primary = 0xFFFF;
++    guint16              index_1x_primary;
++    guint16              index_gw_secondary;
++    guint16              index_1x_secondary;
++    GArray              *cards = NULL;
++    guint                logical_slot;
++    guint                i;
++
++    self = g_task_get_source_object (task);
++    ctx  = g_task_get_task_data (task);
++
++    output = qmi_client_uim_get_card_status_finish (client, res, &error);
++    if (!output ||
++        !qmi_message_uim_get_card_status_output_get_result (output, &error) ||
++        !qmi_message_uim_get_card_status_output_get_card_status (output,
++                                                                 &index_gw_primary,
++                                                                 &index_1x_primary,
++                                                                 &index_gw_secondary,
++                                                                 &index_1x_secondary,
++                                                                 &cards,
++                                                                 &error)) {
++        mm_obj_dbg (self, "couldn't load the primary GW session slot, using SIM slot %u as primary: %s",
++                    ctx->active_slot_number, error->message);
++        goto out;
++    }
++
++    if (index_gw_primary == 0xFFFF) {
++        mm_obj_dbg (self, "no primary GW session, using SIM slot %u as primary", ctx->active_slot_number);
++        goto out;
++    }
++
++    /* upper byte: 0-based (logical) slot of the session, lower byte: application */
++    logical_slot = ((index_gw_primary >> 8) & 0xFF) + 1;
++    for (i = 0; i < ctx->physical_slots->len; i++) {
++        QmiPhysicalSlotStatusSlot *slot_status;
++
++        slot_status = &g_array_index (ctx->physical_slots, QmiPhysicalSlotStatusSlot, i);
++        if (slot_status->physical_slot_status == QMI_UIM_SLOT_STATE_ACTIVE &&
++            slot_status->logical_slot == logical_slot) {
++            ctx->active_logical_id = logical_slot;
++            ctx->active_slot_number = i + 1;
++            break;
++        }
++    }
++    mm_obj_dbg (self, "primary GW session on logical slot %u: using SIM slot %u as primary",
++                logical_slot, ctx->active_slot_number);
++
++out:
++    g_task_return_boolean (task, TRUE);
++    g_object_unref (task);
++}
++
+ static void
+ uim_get_slot_status_ready (QmiClientUim *client,
+                            GAsyncResult *res,
+@@ -3412,8 +3476,16 @@ uim_get_slot_status_ready (QmiClientUim *client,
+         slot_status = &g_array_index (physical_slots, QmiPhysicalSlotStatusSlot, i);
+         if (slot_status->physical_slot_status == QMI_UIM_SLOT_STATE_ACTIVE) {
+             sim_active = TRUE;
+-            ctx->active_logical_id = slot_status->logical_slot;
+-            ctx->active_slot_number = i + 1;
++            ctx->n_active_slots++;
++            /* Multi-SIM standby modems have several active slots: keep the
++             * first one here, the primary GW session decides below. Taking
++             * the last one made the primary SIM object disagree with the SIM
++             * that is actually read through the primary session, and the
++             * modem was reprobed forever as a "SIM swap". */
++            if (!ctx->active_slot_number) {
++                ctx->active_logical_id = slot_status->logical_slot;
++                ctx->active_slot_number = i + 1;
++            }
+         }
+ 
+         if (!slot_status->iccid->len) {
+@@ -3466,6 +3538,19 @@ uim_get_slot_status_ready (QmiClientUim *client,
+     }
+     g_assert_cmpuint (ctx->sim_slots->len, ==, physical_slots->len);
+ 
++    if (ctx->n_active_slots > 1) {
++        mm_obj_dbg (self, "%u active SIM slots, checking which one has the primary GW session",
++                    ctx->n_active_slots);
++        ctx->physical_slots = g_array_ref (physical_slots);
++        qmi_client_uim_get_card_status (ctx->client_uim,
++                                        NULL,
++                                        10,
++                                        NULL,
++                                        (GAsyncReadyCallback) uim_get_card_status_primary_ready,
++                                        task);
++        return;
++    }
++
+     g_task_return_boolean (task, TRUE);
+     g_object_unref (task);
+ }
+-- 
+2.56.0
+

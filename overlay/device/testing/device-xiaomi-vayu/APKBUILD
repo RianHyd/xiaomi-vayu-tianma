@@ -1,0 +1,115 @@
+# Reference: <https://postmarketos.org/devicepkg>
+maintainer="Ali Nasrullayev <nesrullayev.ali@gmail.com>"
+pkgname=device-xiaomi-vayu
+pkgdesc="Xiaomi POCO X3 Pro"
+pkgver=7
+pkgrel=25
+url="https://postmarketos.org"
+license="MIT"
+arch="aarch64"
+options="!check !archcheck"
+depends="
+	alsa-ucm-conf
+	firmware-qcom-adreno-a640
+	firmware-xiaomi-vayu
+	hexagonrpcd
+	linux-firmware-qca
+	make-dynpart-mappings
+	mkbootimg
+	postmarketos-base
+	python3
+	qcom-va-driver
+	soc-qcom
+	soc-qcom-modem
+	soc-qcom-qbootctl
+"
+makedepends="devicepkg-dev"
+subpackages="
+	$pkgname-kernel-tianma:kernel_tianma
+	$pkgname-kernel-huaxing:kernel_huaxing
+"
+source="
+	deviceinfo
+	HiFi.conf
+	VoiceCall.conf
+	q6voiced.conf
+	vayu.conf
+	vayu-sim-slot
+	10-vayu-sim-slot.conf
+	10-vayu-sensors.conf
+	vayu-sensors-modules.conf
+	20-vayu-sensors-proxy.conf
+	30-vayu-waydroid-sensors.conf
+	69-vayu-haptics.rules
+	70-vayu-sensors.rules
+	50-vayu-cameras.conf
+	90_vayu-snapshot.gschema.override
+"
+
+build() {
+	devicepkg_build $startdir $pkgname
+}
+
+package() {
+	devicepkg_package $startdir $pkgname
+
+	install -Dm644 "$srcdir"/10-vayu-sensors.conf \
+		-t "$pkgdir"/usr/lib/systemd/system/hexagonrpcd-sdsp.service.d/
+	install -Dm644 "$srcdir"/vayu-sensors-modules.conf \
+		"$pkgdir"/usr/lib/modprobe.d/vayu-sensors.conf
+	install -Dm644 "$srcdir"/20-vayu-sensors-proxy.conf \
+		-t "$pkgdir"/usr/lib/systemd/system/iio-sensor-proxy.service.d/
+	install -Dm644 "$srcdir"/30-vayu-waydroid-sensors.conf \
+		-t "$pkgdir"/usr/lib/systemd/system/waydroid-container.service.d/
+	install -Dm644 "$srcdir"/69-vayu-haptics.rules "$srcdir"/70-vayu-sensors.rules \
+		-t "$pkgdir"/usr/lib/udev/rules.d/
+
+	install	-Dm644 "$srcdir"/HiFi.conf "$srcdir"/VoiceCall.conf -t \
+		"$pkgdir/usr/share/alsa/ucm2/Xiaomi/vayu/"
+
+	install -Dm644 "$srcdir"/50-vayu-cameras.conf \
+		-t "$pkgdir"/usr/share/wireplumber/wireplumber.conf.d/
+	install -Dm644 "$srcdir"/90_vayu-snapshot.gschema.override \
+		-t "$pkgdir"/usr/share/glib-2.0/schemas/
+
+	install -Dm644 "$srcdir"/q6voiced.conf \
+		-t "$pkgdir"/usr/share/q6voiced/
+
+	# dual SIM: keep the SIM chosen with "vayu-sim-slot set N" across boots
+	install -Dm755 "$srcdir"/vayu-sim-slot -t "$pkgdir"/usr/libexec/
+	install -Dm644 "$srcdir"/10-vayu-sim-slot.conf \
+		-t "$pkgdir"/usr/lib/systemd/system/msm-modem-uim-selection.service.d/
+
+	install	-Dm644 "$srcdir"/vayu.conf -c \
+		"$pkgdir/usr/share/alsa/ucm2/conf.d/sm8150/Xiaomi POCO X3 Pro.conf"
+}
+
+kernel_tianma() {
+	pkgdesc="Tianma Panel. To know which panel your device use and the status of the port, Visit the Poco X3 Pro wiki page: https://wiki.postmarketos.org/wiki/Xiaomi_POCO_X3_Pro_(xiaomi-vayu)"
+	depends="linux-postmarketos-qcom-sm8150"
+	devicepkg_subpackage_kernel $startdir $pkgname $subpkgname
+}
+
+kernel_huaxing() {
+	pkgdesc="Huaxing Panel. To know which panel your device use and the status of the port, Visit the Poco X3 Pro wiki page: https://wiki.postmarketos.org/wiki/Xiaomi_POCO_X3_Pro_(xiaomi-vayu)"
+	depends="linux-postmarketos-qcom-sm8150"
+	devicepkg_subpackage_kernel $startdir $pkgname $subpkgname
+}
+
+sha512sums="
+ac1d29a937c72b831e99ae7434d1b5d6e216120844336fd6fb024303f8780eb402b23b1e36cd74933a0f311a96656d81c8ff591ac2c323600f4b25376873d84b  deviceinfo
+ebd48bab3e9fa9787a15b0c1324f9b20f7616f48f0b1b0de2ac74af680ef63e0cb06c29cbf6d0be6732dd8d9ff6d90f222fc57239392b5e21a52e4491a98cdd0  HiFi.conf
+8616786a0dd0800031d4c28b9d31bc6b0c195a93d3e20ce38a3d9ad2af53733efecbb638755f306459f78ec58b37e5b017280c86d5139fb24f2ef6ce9e6019ed  VoiceCall.conf
+dbe7106f89e39c0e257c4466c2145c8a943210bf03d5f5b3724e672dbfae86767a0e765f2ce65b797583ec3d5729b0b7cec8803d0429a78fe3d87e35a70fb80f  q6voiced.conf
+0326c6dd563067bf067cdcf4eda894a5b338339ad6f5acc383179842f35a70c3066c05ed38545eb10e56c11720dc1bb18ac216d7e368fda58baa00c5183f123c  vayu.conf
+30d6ffbefbbde9fec9ae51611287d422796ebf15327bcd27a464781670a30ca26cc70f1adbc7871e28c8b95192e6bea7dad0c05068ddef25cbbf428a0032c2ce  vayu-sim-slot
+8d8fe8d4ec1c25fdac4decc12d31e4dd4f12d7a71dda2c7d9957d49a86b44cb077d0d42886ad8c6c1cde8c77f99c260f7bdc3538e0346e2b8a32b9149f53f6e3  10-vayu-sim-slot.conf
+afc5700e677b2abd926dac57700e5f2b0cf76681c4979cd948ec7407c96d2be7cb82567b1ad35d551a077c491fafc6e9a67bb25a12db1645997441becda4f207  10-vayu-sensors.conf
+ee3c34a37a259bd13c2484f8495da75607dc62447bfc6a5ba2f11a910be11564c57183ad8af707208613b2e2807b2db300bf9c1da7e4a5aec5f6981fe735cb7f  vayu-sensors-modules.conf
+84479d4cbaf113bbce66d25b36b246e1a0213f99ded2b2ca46c3c2306e9cec0d98f7040225f9dfd73220c73c67ca17e82ba88c5eb47a104f0ab327f25a2a48fd  20-vayu-sensors-proxy.conf
+315ea3e1d0aceb793a8db00da579aab2e5525c8e342826c3fd020d24dfd47d0015883ece0e930ceae29d25e443cb0680737d1aa0bf66900bfe9dee023c96dcd9  30-vayu-waydroid-sensors.conf
+6d8dace133d5f3c9c66889d5057e1c863a111babdd16d919044e4db99f5d84cddd9b8fe6bdbcdb6707b58914dd965f9c67a31d78b8a18aff880e5c504865e356  69-vayu-haptics.rules
+43baf8e3cafb714b8ee7522ad3f5457d87e6f06161896b276a57012ae8c0fc095d8ff52e451e7b19c30934a8527454dbd62c4e12d7a01368c9b24593075f3410  70-vayu-sensors.rules
+85e5a9dd5e1f8069c1901c19ea77b42375df29a165f8b5848d6f144534c1d016789964d49a0aaf20b8a7a8e93ada55192fcff902eabbb48b51a24f7360102fc7  50-vayu-cameras.conf
+73500a03923e3d1575043247112cbcf844bb858515127632049c8f5f8b2583766cdeadb44b33b35b12e84a81bea31ef8b81f4f3bf735529af5810e00e4a623da  90_vayu-snapshot.gschema.override
+"

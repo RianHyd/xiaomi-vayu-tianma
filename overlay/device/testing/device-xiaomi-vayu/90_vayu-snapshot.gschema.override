@@ -1,0 +1,3 @@
+# Snapshot opens the camera it used last, by name; start with the main one
+[org.gnome.Snapshot]
+last-camera-id='Main Camera'

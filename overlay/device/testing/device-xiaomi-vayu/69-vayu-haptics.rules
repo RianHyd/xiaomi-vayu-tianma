@@ -1,0 +1,2 @@
+# Make PM8150B force feedback available to the active session and feedbackd.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="pm8150b-haptics", ENV{ID_INPUT}="1", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="vibra"

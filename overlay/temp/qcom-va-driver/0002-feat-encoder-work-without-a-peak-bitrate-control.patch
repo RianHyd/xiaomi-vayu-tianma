@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hehcker <nedokakaa@gmail.com>
+Date: Wed, 25 Nov 2026 22:25:28 +0200
+Subject: [PATCH 2/3] feat(encoder): work without a peak bitrate control
+
+HFI gen1 firmware has no peak bitrate.
+---
+ src/encoder.cpp | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/src/encoder.cpp b/src/encoder.cpp
+index 42789db..4336cf7 100644
+--- a/src/encoder.cpp
++++ b/src/encoder.cpp
+@@ -366,6 +366,15 @@ struct Encoder::Impl {
+         trace("encoder control id=%#x value=%d", id, value);
+         checked(fd, VIDIOC_S_CTRL, &ctrl, "encoder S_CTRL");
+     }
++    bool has_control(unsigned id) {
++        v4l2_queryctrl query{};
++        query.id = id;
++        if (call(fd, VIDIOC_QUERYCTRL, &query) < 0) {
++            check(errno == EINVAL, "query encoder control", VA_STATUS_ERROR_ENCODING_ERROR);
++            return false;
++        }
++        return !(query.flags & V4L2_CTRL_FLAG_DISABLED);
++    }
+     void configure_deblocking() {
+         const int ids[] = {settings.hevc ? V4L2_CID_MPEG_VIDEO_HEVC_LOOP_FILTER_MODE
+                                          : V4L2_CID_MPEG_VIDEO_H264_LOOP_FILTER_MODE,
+@@ -648,7 +657,9 @@ Encoder::Encoder(const std::string &device, unsigned width, unsigned height, VAP
+                                                         ? V4L2_MPEG_VIDEO_BITRATE_MODE_CBR
+                                                         : V4L2_MPEG_VIDEO_BITRATE_MODE_VBR);
+         e.control(V4L2_CID_MPEG_VIDEO_BITRATE, s.bitrate);
+-        e.control(V4L2_CID_MPEG_VIDEO_BITRATE_PEAK, s.peak_bitrate);
++        // HFI gen1 firmware has no peak bitrate.
++        if (e.has_control(V4L2_CID_MPEG_VIDEO_BITRATE_PEAK))
++            e.control(V4L2_CID_MPEG_VIDEO_BITRATE_PEAK, s.peak_bitrate);
+     }
+     e.control(s.hevc ? V4L2_CID_MPEG_VIDEO_HEVC_MIN_QP : V4L2_CID_MPEG_VIDEO_H264_MIN_QP, s.min_qp);
+     e.control(s.hevc ? V4L2_CID_MPEG_VIDEO_HEVC_MAX_QP : V4L2_CID_MPEG_VIDEO_H264_MAX_QP, s.max_qp);

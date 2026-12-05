@@ -1,0 +1,69 @@
+From 5bdef0ede6bfafef1a5001d796bb6d5c19c16aca Mon Sep 17 00:00:00 2001
+From: Elmo Todurov <elmo_git@todurov.eu>
+Date: Tue, 26 May 2026 17:30:36 +0000
+Subject: [PATCH] libipa,sensor: Add OV8856 camera sensor helper and properties
+
+The OV8856 uses the same 7-bit 1/128-step linear analogue gain as
+the OV8858 (the V4L2 analogue_gain range exposed by the kernel
+driver is 128..2047, matching gain = code/128). Pixel pitch is
+also identical at 1.12 um.
+
+Register the sensor in both the libipa CameraSensorHelper database
+and the sensor properties database so SoftIPA can drive AE/AGC and
+applications get correct pixel-array metadata.
+
+Link: https://patchwork.libcamera.org/patch/26802/
+---
+ src/ipa/libipa/camera_sensor_helper.cpp           | 11 +++++++++++
+ src/libcamera/sensor/camera_sensor_properties.cpp | 13 +++++++++++++
+ 2 files changed, 24 insertions(+)
+
+diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
+index e3e3e53..58181b2 100644
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -753,6 +753,17 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("ov64a40", CameraSensorHelperOv64a40)
+ 
++class CameraSensorHelperOv8856 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperOv8856()
++	{
++		/* OV8856 uses the same 7-bit 1/128 step linear gain as OV8858. */
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 128 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("ov8856", CameraSensorHelperOv8856)
++
+ class CameraSensorHelperOv8858 : public CameraSensorHelper
+ {
+ public:
+diff --git a/src/libcamera/sensor/camera_sensor_properties.cpp b/src/libcamera/sensor/camera_sensor_properties.cpp
+index b217363..b915ad5 100644
+--- a/src/libcamera/sensor/camera_sensor_properties.cpp
++++ b/src/libcamera/sensor/camera_sensor_properties.cpp
+@@ -446,6 +446,19 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
+ 				.hblankDelay = 2
+ 			},
+ 		} },
++		{ "ov8856", {
++			.unitCellSize = { 1120, 1120 },
++			.testPatternModes = {
++				{ controls::draft::TestPatternModeOff, 0 },
++				{ controls::draft::TestPatternModeColorBars, 1 },
++			},
++			.sensorDelays = {
++				.exposureDelay = 2,
++				.gainDelay = 2,
++				.vblankDelay = 2,
++				.hblankDelay = 2,
++			},
++		} },
+ 		{ "ov8858", {
+ 			.unitCellSize = { 1120, 1120 },
+ 			.testPatternModes = {
+-- 
+2.51.2
+

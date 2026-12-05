@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hehcker <nedokakaa@gmail.com>
+Date: Wed, 25 Nov 2026 22:25:28 +0200
+Subject: [PATCH 3/3] feat(encoder): accept portrait sizes
+
+Phone screens are higher than 2160 lines, limit the area instead.
+---
+ src/backend.cpp | 7 ++++---
+ src/encoder.cpp | 4 ++--
+ 2 files changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/src/backend.cpp b/src/backend.cpp
+index 430f085..dfb01b1 100644
+--- a/src/backend.cpp
++++ b/src/backend.cpp
+@@ -141,7 +141,7 @@ static unsigned encode_attribute(VAConfigAttribType type, VAProfile profile) {
+     case VAConfigAttribMaxPictureWidth:
+         return 3840;
+     case VAConfigAttribMaxPictureHeight:
+-        return 2160;
++        return 3840;
+     default:
+         return VA_ATTRIB_NOT_SUPPORTED;
+     }
+@@ -389,7 +389,7 @@ API(
+         values[2] = 2;
+     } if (config.entrypoint == VAEntrypointEncSlice) {
+         values[3] = 3840;
+-        values[4] = 2160;
++        values[4] = 3840;
+     } for (unsigned i = 0; i < 6; ++i) {
+         a[i].type = types[i];
+         a[i].flags = VA_SURFACE_ATTRIB_GETTABLE;
+@@ -610,7 +610,8 @@ API(
+     auto c = std::make_shared<Context>(); c->profile = config.profile;
+     c->entrypoint = config.entrypoint; c->encode_settings.rate_control = config.rate_control;
+     c->encode_settings.hevc = is_hevc(c->profile); if (c->entrypoint == VAEntrypointEncSlice)
+-        check(w <= 3840 && h <= 2160 && !(w & 1) && !(h & 1), "unsupported encoder dimensions",
++        check(w <= 3840 && h <= 3840 && (uint64_t(w) * h <= 3840 * 2176) && !(w & 1) && !(h & 1),
++              "unsupported encoder dimensions",
+               VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED);
+     for (int i = 0; i < count; ++i) surface(d, targets[i]); c->width = w; c->height = h;
+     c->internal_profile = c->profile; c->decode_surfaces = std::max(0, count); if (processing) {
+diff --git a/src/encoder.cpp b/src/encoder.cpp
+index 4336cf7..b29c3f0 100644
+--- a/src/encoder.cpp
++++ b/src/encoder.cpp
+@@ -580,8 +580,8 @@ Encoder::Encoder(const std::string &device, unsigned width, unsigned height, VAP
+         width = coded_width;
+         height = coded_height;
+     }
+-    check(width >= 128 && height >= 128 && width <= 3840 && height <= 2160 && !(width & 1) &&
+-              !(height & 1),
++    check(width >= 128 && height >= 128 && width <= 3840 && height <= 3840 &&
++              uint64_t(width) * height <= 3840 * 2176 && !(width & 1) && !(height & 1),
+           "unsupported visible encoder dimensions", VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED);
+     validate(s, p, width, height);
+     auto impl = std::make_unique<Impl>(

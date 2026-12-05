@@ -1,0 +1,56 @@
+# Forked from Alpine: upstream master (units, timestamps, batching) plus a
+# fix for the abort on the first poll reply (empty vector indexed under
+# _GLIBCXX_ASSERTIONS) and a libssc backend, since vayu's sensors are only
+# reachable through the Qualcomm Sensor Core, not through IIO/SensorFW.
+# Motion sensors follow the rotation of the host output (phoc).
+# No systemd unit: waydroid container starts and kills waydroid-sensord
+# itself, a second instance from systemd registers the same HAL
+# Contributor: Bart Ribbers <bribbers@disroot.org>
+# Maintainer: Bart Ribbers <bribbers@disroot.org>
+pkgname=waydroid-sensors
+_pkgver=0.2.0
+_commit=88c3536b994417262322f11145c71d5b6191227e
+pkgver=9999$_pkgver
+pkgrel=3
+pkgdesc="Waydroid sensors"
+url="https://github.com/waydroid/waydroid-sensors"
+arch="all"
+license="GPL-3.0-only"
+depends="libssc"
+makedepends="
+	cmake
+	glib-dev
+	libgbinder-dev
+	libglibutil-dev
+	libssc-dev
+	samurai
+	wayland-dev
+	wlr-protocols
+	"
+source="waydroid-sensors-$_commit.tar.gz::https://github.com/waydroid/waydroid-sensors/archive/$_commit.tar.gz
+	0001-service-don-t-take-the-address-of-element-0-of-an-em.patch
+	0002-Add-a-libssc-backend.patch
+	0003-Rotate-motion-sensors-with-the-host-output.patch
+	"
+builddir="$srcdir/$pkgname-$_commit"
+options="!check !pmb:crossdirect" # No tests
+
+build() {
+	cmake3.5 -B build \
+		-DCMAKE_BUILD_TYPE=None \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DCMAKE_INSTALL_LIBDIR=lib \
+		-DWITH_SSC=ON
+	cmake --build build
+}
+
+package() {
+	DESTDIR="$pkgdir" cmake --install build
+}
+
+sha512sums="
+953a43c4733ceb1f574970ca10cca1306d0b9e66cb2e4e487c301fc6a6506645348876c5b7316e0f9fd9fd793cb2e4de9d19efb06548921f81567121412003e5  waydroid-sensors-88c3536b994417262322f11145c71d5b6191227e.tar.gz
+d8a75a57633fade0d5a3436fa5fe7f09b4800a1138be47b07845c04b4e7624e35caca8175261d25b9a7d47ac338173a8635fd1f5ecb87dff1cab8fd10d4b1009  0001-service-don-t-take-the-address-of-element-0-of-an-em.patch
+fb32f7efd613b5551805b105aecda01316aa8529788f7a811affdb7e01d732793fb0b72b06de504d039a021e40c4fe7c61347e810e76205f66154ab4fce83f53  0002-Add-a-libssc-backend.patch
+8da9469ebc8e09bd4337cf658867060bc7866c41f2e393f3b4e15e8fe641a5dd12ea98bdc3ca43b72f3c9098cdefc421078a30f495765ef1935223f23de25d12  0003-Rotate-motion-sensors-with-the-host-output.patch
+"

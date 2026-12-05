@@ -1,0 +1,283 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hehcker <nedokakaa@gmail.com>
+Date: Thu, 5 Nov 2026 20:41:59 +0200
+Subject: [PATCH] pulse: follow headphone and headset jacks across split
+ profiles
+
+With split UCM profiles a headset jack may belong to an inactive sink, so
+monitor the card's ports. Headphones and a headset microphone are
+separate jack controls whose changes arrive one by one: track both. In a
+call move between the Voice Call profiles: to the headphones when they
+are plugged in, back to the earpiece or the speaker when they are
+removed.
+
+PulseAudio only marks a profile unavailable when all of its ports are,
+and gives profiles without jacks by far the highest priority, so neither
+says which profile fits the plugged jacks. Pick profiles (also when the
+call starts or the speaker is toggled) by skipping those with an
+unplugged port and preferring the most plugged ports, then priority.
+---
+ src/cad-pulse.c | 190 ++++++++++++++++++++++++++++++++++++++----------
+ 1 file changed, 153 insertions(+), 37 deletions(-)
+
+diff --git a/src/cad-pulse.c b/src/cad-pulse.c
+index 06a8043..3250f12 100644
+--- a/src/cad-pulse.c
++++ b/src/cad-pulse.c
+@@ -44,6 +44,9 @@ struct _CadPulse
+     int source_id;
+ 
+     gboolean has_voice_profile;
++    gboolean jack_state_known;
++    /* Plugged jacks: 1 headphones, 2 headset microphone */
++    guint jacks;
+     /* A switch back to the default mode is in progress */
+     gboolean leaving_call;
+     gchar *speaker_port;
+@@ -446,6 +449,146 @@ static void init_sink_info(pa_context *ctx, const pa_sink_info *info, int eol, v
+  * sound card
+  ******************************************************************************/
+ 
++enum profile_output {
++    PROFILE_OUTPUT_ANY,
++    PROFILE_OUTPUT_SPEAKER,
++    PROFILE_OUTPUT_NON_SPEAKER,
++};
++
++/*
++ * Pick the profile of @verb to use. PulseAudio only marks a profile as
++ * unavailable when all of its ports are, and profiles without jacks get by
++ * far the highest priority. So skip profiles with an unplugged port, prefer
++ * the one with the most plugged ports (a headset over headphones + internal
++ * mic over the speaker) and only then look at the priority.
++ */
++static const gchar *pick_profile(const pa_card_info *info, const gchar *verb,
++                                 enum profile_output output)
++{
++    g_autofree guint *plugged = g_new0(guint, info->n_profiles);
++    g_autofree gboolean *unplugged = g_new0(gboolean, info->n_profiles);
++    g_autofree gboolean *wanted = g_new0(gboolean, info->n_profiles);
++    const gchar *target = NULL;
++    guint target_plugged = 0;
++    uint32_t target_priority = 0;
++    guint i, j, k;
++
++    for (i = 0; i < info->n_ports; i++) {
++        pa_card_port_info *port = info->ports[i];
++        gboolean is_speaker = port->type == PA_DEVICE_PORT_TYPE_SPEAKER;
++        gboolean match = port->direction == PA_DIRECTION_OUTPUT &&
++                         (output == PROFILE_OUTPUT_ANY ||
++                          is_speaker == (output == PROFILE_OUTPUT_SPEAKER));
++
++        for (j = 0; j < port->n_profiles; j++) {
++            for (k = 0; k < info->n_profiles; k++) {
++                if (info->profiles2[k] != port->profiles2[j])
++                    continue;
++                if (port->available == PA_PORT_AVAILABLE_NO)
++                    unplugged[k] = TRUE;
++                else if (port->available == PA_PORT_AVAILABLE_YES)
++                    plugged[k]++;
++                if (match)
++                    wanted[k] = TRUE;
++            }
++        }
++    }
++
++    for (k = 0; k < info->n_profiles; k++) {
++        pa_card_profile_info2 *profile = info->profiles2[k];
++
++        if (!profile->available || unplugged[k] || !wanted[k] ||
++            !g_str_has_prefix(profile->name, verb))
++            continue;
++
++        if (!target || plugged[k] > target_plugged ||
++            (plugged[k] == target_plugged && profile->priority > target_priority)) {
++            target = profile->name;
++            target_plugged = plugged[k];
++            target_priority = profile->priority;
++        }
++    }
++
++    return target;
++}
++
++/*
++ * With split UCM profiles a headset jack may belong to an inactive sink.
++ * Monitor the card's ports, since change_sink_info() cannot see that jack.
++ * Headphones and a headset microphone are separate jack controls and their
++ * changes arrive one by one, so follow both. In a call only move between the
++ * profiles of the call verb (headphones, or back to the earpiece or speaker
++ * the call was using); select_mode() and EnableSpeaker do the rest. Leave
++ * manual profile choices alone until a jack changes.
++ */
++static void change_card_info(pa_context *ctx, const pa_card_info *info, int eol, void *data)
++{
++    CadPulse *self = data;
++    gboolean has_headphones = FALSE;
++    gboolean plugged = FALSE;
++    guint jacks = 0;
++    gboolean route, in_call;
++    const gchar *verb;
++    const gchar *target;
++    enum profile_output output;
++    pa_operation *op;
++    guint i;
++
++    if (eol != 0 || !info || info->index != self->card_id || !info->active_profile2)
++        return;
++
++    for (i = 0; i < info->n_ports; i++) {
++        pa_card_port_info *port = info->ports[i];
++        gboolean yes = port->available == PA_PORT_AVAILABLE_YES;
++
++        if (port->direction == PA_DIRECTION_OUTPUT &&
++            port->type == PA_DEVICE_PORT_TYPE_HEADPHONES) {
++            has_headphones = TRUE;
++            plugged |= yes;
++            jacks |= yes ? 1 : 0;
++        } else if (port->direction == PA_DIRECTION_INPUT &&
++                   port->type == PA_DEVICE_PORT_TYPE_HEADSET) {
++            jacks |= yes ? 2 : 0;
++        }
++    }
++
++    if (!has_headphones || (self->jack_state_known && self->jacks == jacks))
++        return;
++
++    /* Do not override a restored profile on startup without a plugged jack. */
++    route = self->jack_state_known || plugged;
++    self->jack_state_known = TRUE;
++    self->jacks = jacks;
++
++    in_call = g_str_has_prefix(info->active_profile2->name, SND_USE_CASE_VERB_VOICECALL);
++    if (in_call)
++        verb = SND_USE_CASE_VERB_VOICECALL;
++    else if (g_str_has_prefix(info->active_profile2->name, SND_USE_CASE_VERB_HIFI))
++        verb = SND_USE_CASE_VERB_HIFI;
++    else
++        return;
++
++    if (!route || self->leaving_call)
++        return;
++
++    if (!in_call)
++        output = PROFILE_OUTPUT_ANY;
++    else if (!plugged && self->speaker_state == CALL_AUDIO_SPEAKER_ON)
++        output = PROFILE_OUTPUT_SPEAKER;
++    else
++        output = PROFILE_OUTPUT_NON_SPEAKER;
++
++    target = pick_profile(info, verb, output);
++
++    /* Nothing to do when the best profile is the active one */
++    if (target && g_strcmp0(target, info->active_profile2->name) != 0) {
++        g_debug("jacks changed (0x%x): switching to profile '%s'", jacks, target);
++        op = pa_context_set_card_profile_by_index(ctx, info->index, target, NULL, NULL);
++        if (op)
++            pa_operation_unref(op);
++    }
++}
++
+ static void init_card_info(pa_context *ctx, const pa_card_info *info, int eol, void *data)
+ {
+     CadPulse *self = data;
+@@ -509,7 +652,7 @@ static void init_card_info(pa_context *ctx, const pa_card_info *info, int eol, v
+ 
+         if (g_str_has_prefix(profile->name, SND_USE_CASE_VERB_VOICECALL)) {
+             self->has_voice_profile = TRUE;
+-            if (info->active_profile2 == profile)
++            if (g_str_has_prefix(info->active_profile2->name, SND_USE_CASE_VERB_VOICECALL))
+                 self->audio_mode = CALL_AUDIO_MODE_CALL;
+             else
+                 self->audio_mode = CALL_AUDIO_MODE_DEFAULT;
+@@ -530,6 +673,7 @@ static void init_card_info(pa_context *ctx, const pa_card_info *info, int eol, v
+     op = pa_context_get_source_info_list(self->ctx, init_source_info, self);
+     if (op)
+         pa_operation_unref(op);
++    change_card_info(ctx, info, 0, self);
+ }
+ 
+ /******************************************************************************
+@@ -591,6 +735,7 @@ static gboolean init_pulseaudio_objects(gpointer data)
+     pa_operation *op;
+ 
+     self->card_id = self->sink_id = self->source_id = -1;
++    self->jack_state_known = FALSE;
+     self->sink_ports = self->source_ports = NULL;
+ 
+     op = pa_context_get_card_info_list(self->ctx, init_card_info, self);
+@@ -645,6 +790,9 @@ static void changed_cb(pa_context *ctx, pa_subscription_event_type_t type, uint3
+             g_idle_add(init_pulseaudio_objects, self);
+         } else if (idx == self->card_id && kind == PA_SUBSCRIPTION_EVENT_CHANGE) {
+             g_debug("card %u changed", idx);
++            op = pa_context_get_card_info_by_index(ctx, idx, change_card_info, self);
++            if (op)
++                pa_operation_unref(op);
+             if (self->sink_id != -1) {
+                 op = pa_context_get_sink_info_by_index(ctx, self->sink_id,
+                                                        change_sink_info, self);
+@@ -887,19 +1035,7 @@ static void set_card_profile(pa_context *ctx, const pa_card_info *info, int eol,
+     }
+ 
+     if (target_verb) {
+-        uint32_t target_priority = 0;
+-        const char *target_profile = NULL;
+-
+-        for (int i = 0; i < info->n_profiles; i++) {
+-            profile = info->profiles2[i];
+-
+-            if (profile->available &&
+-                g_str_has_prefix(profile->name, target_verb) &&
+-                profile->priority > target_priority) {
+-                target_profile = profile->name;
+-                target_priority = profile->priority;
+-            }
+-        }
++        const char *target_profile = pick_profile(info, target_verb, PROFILE_OUTPUT_ANY);
+ 
+         if (target_profile) {
+             g_debug("target profile: '%s'", target_profile);
+@@ -945,9 +1081,7 @@ static void set_card_profile_for_port(pa_context *ctx, const pa_card_info *info,
+     CadPulseOperation *operation = data;
+     const gchar *verb = NULL;
+     const gchar *target_profile = NULL;
+-    uint32_t target_priority = 0;
+     pa_operation *op = NULL;
+-    guint i;
+ 
+     if (eol != 0)
+         return;
+@@ -970,27 +1104,9 @@ static void set_card_profile_for_port(pa_context *ctx, const pa_card_info *info,
+         !operation->pulse->leaving_call)
+         verb = SND_USE_CASE_VERB_VOICECALL;
+ 
+-    for (i = 0; verb && i < info->n_ports; i++) {
+-        pa_card_port_info *port = info->ports[i];
+-        gboolean is_speaker = port->type == PA_DEVICE_PORT_TYPE_SPEAKER;
+-        guint j;
+-
+-        if (port->direction != PA_DIRECTION_OUTPUT ||
+-            port->available == PA_PORT_AVAILABLE_NO ||
+-            is_speaker != !!operation->value)
+-            continue;
+-
+-        for (j = 0; j < port->n_profiles; j++) {
+-            pa_card_profile_info2 *profile = port->profiles2[j];
+-
+-            if (profile->available &&
+-                g_str_has_prefix(profile->name, verb) &&
+-                profile->priority > target_priority) {
+-                target_profile = profile->name;
+-                target_priority = profile->priority;
+-            }
+-        }
+-    }
++    if (verb)
++        target_profile = pick_profile(info, verb, operation->value ?
++                                      PROFILE_OUTPUT_SPEAKER : PROFILE_OUTPUT_NON_SPEAKER);
+ 
+     if (target_profile && g_strcmp0(target_profile, info->active_profile2->name) != 0) {
+         g_debug("switching to profile '%s' for %s output", target_profile,
+-- 
+2.56.1
+

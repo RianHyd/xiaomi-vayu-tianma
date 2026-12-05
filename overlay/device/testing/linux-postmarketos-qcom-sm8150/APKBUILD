@@ -1,0 +1,85 @@
+_flavor="postmarketos-qcom-sm8150"
+pkgname=linux-$_flavor
+pkgver=7.4_rc4
+pkgrel=1
+pkgdesc="Mainline kernel for Xiaomi POCO X3 Pro (vayu, SM8150)"
+arch="aarch64"
+_carch="arm64"
+url="https://github.com/hehcker/linux"
+license="GPL-2.0-only"
+options="!strip !check !tracedeps
+	pmb:cross-native
+	pmb:kconfigcheck-nftables
+	pmb:kconfigcheck-rust
+	pmb:kconfigcheck-waydroid
+	"
+makedepends="
+	bison
+	clang
+	clang-libclang
+	elfutils-dev
+	findutils
+	flex
+	linux-headers
+	lld
+	llvm
+	openssl-dev
+	pahole
+	perl
+	postmarketos-installkernel
+	python3
+	rust
+	rust-bindgen
+	rust-src
+	rustfmt
+	"
+
+_commit="1fc995c33e37a38a6ec474e5e10c110c5cdc575c"
+_config="config-$_flavor.$arch"
+source="
+	linux-$_commit.tar.gz::$url/archive/$_commit.tar.gz
+	$_config
+	0001-arm64-dts-qcom-sm8150-vayu-add-imx582-dw9800-vcm.patch
+	0002-media-i2c-dw9807-vcm-add-vdd-regulator-support.patch
+	"
+builddir="$srcdir/linux-$_commit"
+
+prepare() {
+	default_prepare
+	cp "$srcdir/$_config" .config
+}
+
+build() {
+	unset LDFLAGS
+	local dtbs
+	dtbs=$(cd arch/$_carch/boot/dts/qcom && ls sm8150-*.dts | sed 's|^|qcom/|; s|\.dts$|.dtb|')
+	make ARCH="$_carch" LLVM=1 \
+		KBUILD_BUILD_VERSION="$((pkgrel + 1 ))-$_flavor" \
+		Image.gz modules $dtbs
+}
+
+package() {
+	install -Dm644 "$builddir/arch/$_carch/boot/Image.gz" \
+		"$pkgdir/boot/vmlinuz"
+
+	make modules_install \
+		ARCH="$_carch" \
+		LLVM=1 \
+		INSTALL_MOD_PATH="$pkgdir/usr" \
+		INSTALL_MOD_STRIP=1
+
+	install -Dm644 "$builddir"/arch/$_carch/boot/dts/qcom/sm8150-*.dtb \
+		-t "$pkgdir/boot/dtbs/qcom/"
+
+	rm -f "$pkgdir"/usr/lib/modules/*/build "$pkgdir"/usr/lib/modules/*/source
+
+	install -D "$builddir"/include/config/kernel.release \
+		"$pkgdir"/usr/share/kernel/$_flavor/kernel.release
+}
+
+sha512sums="
+88e1f49cd3f0c66e228ca9b59d3ccc8e73ba2d5627406660abc5f2267813a339979d22afe5be66ab624cf9f5ceb325184eefa768aa52cdee2daeb67f18fc0afc  linux-1fc995c33e37a38a6ec474e5e10c110c5cdc575c.tar.gz
+0f26c3f894d99aaa4cec14b7c04008795e76bd815611893726aa2131a378d518016904988eb8305ec489c7068536a74e024e29f8361ff89ebd6fbaceaf73950c  config-postmarketos-qcom-sm8150.aarch64
+2534423243cae6d4eace9f86bbfa71f2cacf13d3106b8d56614d4ffc3ac7193f2cb0ea0058121fdea3194e38c6d7229da9faf06c77f08b9eda1e0fb15303124d  0001-arm64-dts-qcom-sm8150-vayu-add-imx582-dw9800-vcm.patch
+13e7f8c702daa245863b9fbfa7603a77c6f910fb28b4f21a1628cf07d565c3e1dfc8809f83af5a2cd37f04e3ae9421bbca3767922194ec999611ed45762291ec  0002-media-i2c-dw9807-vcm-add-vdd-regulator-support.patch
+"

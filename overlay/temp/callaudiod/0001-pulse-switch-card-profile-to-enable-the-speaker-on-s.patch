@@ -1,0 +1,172 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hehcker <nedokakaa@gmail.com>
+Date: Wed, 4 Nov 2026 17:10:57 +0200
+Subject: [PATCH] pulse: switch card profile to enable the speaker on split
+ voice profiles
+
+PulseAudio >= 15 creates one mapping, and so one sink, per UCM device.
+If the speaker and the earpiece share a PCM (e.g. two amplifiers on the
+same I2S bus, as on the POCO X3 Pro) they can't be in the same profile,
+and the Voice Call verb is split into "Voice Call (Earpiece, Mic)" and
+"Voice Call (Mic, Speaker)". The current sink then only has one port
+and EnableSpeaker fails.
+
+When the wanted port is not on the current sink and the card has a voice
+profile, switch to the voice call profile that has a matching output
+port instead. Don't do it while leaving a call: select_mode() disables
+the speaker and switches back to HiFi at the same time.
+---
+ src/cad-pulse.c | 109 ++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 109 insertions(+)
+
+diff --git a/src/cad-pulse.c b/src/cad-pulse.c
+index ba6f624..06a8043 100644
+--- a/src/cad-pulse.c
++++ b/src/cad-pulse.c
+@@ -44,6 +44,8 @@ struct _CadPulse
+     int source_id;
+ 
+     gboolean has_voice_profile;
++    /* A switch back to the default mode is in progress */
++    gboolean leaving_call;
+     gchar *speaker_port;
+     gchar *earpiece_port;
+ 
+@@ -814,6 +816,9 @@ static void operation_complete_cb(pa_context *ctx, int success, void *data)
+             if (operation->op->callback)
+                 operation->op->callback(operation->op);
+ 
++            if (operation->op->type == CAD_OPERATION_SELECT_MODE)
++                operation->pulse->leaving_call = FALSE;
++
+             if (operation->op->success) {
+                 guint new_value = GPOINTER_TO_UINT(operation->value);
+ 
+@@ -912,6 +917,97 @@ static void set_card_profile(pa_context *ctx, const pa_card_info *info, int eol,
+     }
+ }
+ 
++static gboolean sink_has_port(const pa_sink_info *sink, const gchar *name)
++{
++    guint i;
++
++    if (!name)
++        return FALSE;
++
++    for (i = 0; i < sink->n_ports; i++) {
++        if (g_strcmp0(sink->ports[i]->name, name) == 0)
++            return TRUE;
++    }
++
++    return FALSE;
++}
++
++/*
++ * PulseAudio >= 15 creates one mapping (and thus one sink) per UCM device.
++ * When the speaker and the earpiece share a PCM they can't be part of the
++ * same profile, so the verb is split into e.g. "Voice Call (Earpiece, Mic)"
++ * and "Voice Call (Mic, Speaker)" and the speaker can't be enabled by
++ * switching the sink port. In that case switch to the profile of the current
++ * verb that contains the wanted output port instead.
++ */
++static void set_card_profile_for_port(pa_context *ctx, const pa_card_info *info, int eol, void *data)
++{
++    CadPulseOperation *operation = data;
++    const gchar *verb = NULL;
++    const gchar *target_profile = NULL;
++    uint32_t target_priority = 0;
++    pa_operation *op = NULL;
++    guint i;
++
++    if (eol != 0)
++        return;
++
++    if (!info) {
++        g_critical("PA returned no card info (eol=%d)", eol);
++        operation_complete_cb(ctx, 0, operation);
++        return;
++    }
++
++    if (info->index != operation->pulse->card_id)
++        return;
++
++    /*
++     * Only move between the profiles of the voice call verb. When leaving a
++     * call, select_mode() disables the speaker and switches back to the HiFi
++     * verb at the same time: don't race with it.
++     */
++    if (g_str_has_prefix(info->active_profile2->name, SND_USE_CASE_VERB_VOICECALL) &&
++        !operation->pulse->leaving_call)
++        verb = SND_USE_CASE_VERB_VOICECALL;
++
++    for (i = 0; verb && i < info->n_ports; i++) {
++        pa_card_port_info *port = info->ports[i];
++        gboolean is_speaker = port->type == PA_DEVICE_PORT_TYPE_SPEAKER;
++        guint j;
++
++        if (port->direction != PA_DIRECTION_OUTPUT ||
++            port->available == PA_PORT_AVAILABLE_NO ||
++            is_speaker != !!operation->value)
++            continue;
++
++        for (j = 0; j < port->n_profiles; j++) {
++            pa_card_profile_info2 *profile = port->profiles2[j];
++
++            if (profile->available &&
++                g_str_has_prefix(profile->name, verb) &&
++                profile->priority > target_priority) {
++                target_profile = profile->name;
++                target_priority = profile->priority;
++            }
++        }
++    }
++
++    if (target_profile && g_strcmp0(target_profile, info->active_profile2->name) != 0) {
++        g_debug("switching to profile '%s' for %s output", target_profile,
++                operation->value ? "speaker" : "non-speaker");
++        op = pa_context_set_card_profile_by_index(ctx, operation->pulse->card_id,
++                                                  target_profile,
++                                                  operation_complete_cb, operation);
++    }
++
++    if (op) {
++        pa_operation_unref(op);
++    } else {
++        g_debug("%s: nothing to be done", __func__);
++        operation_complete_cb(ctx, verb == NULL || target_profile != NULL, operation);
++    }
++}
++
+ static void set_output_port(pa_context *ctx, const pa_sink_info *info, int eol, void *data)
+ {
+     CadPulseOperation *operation = data;
+@@ -952,6 +1048,17 @@ static void set_output_port(pa_context *ctx, const pa_sink_info *info, int eol,
+             target_port = operation->pulse->speaker_port;
+         else
+             target_port = get_available_sink_port(info, operation->pulse->speaker_port);
++
++        if (operation->pulse->has_voice_profile &&
++            (!target_port || !sink_has_port(info, target_port))) {
++            op = pa_context_get_card_info_by_index(ctx, operation->pulse->card_id,
++                                                   set_card_profile_for_port,
++                                                   operation);
++            if (op) {
++                pa_operation_unref(op);
++                return;
++            }
++        }
+     }
+ 
+     g_debug("active port is '%s', target port is '%s'", info->active_port->name, target_port);
+@@ -996,6 +1103,8 @@ void cad_pulse_select_mode(CallAudioMode mode, CadOperation *cad_op)
+     operation->op = cad_op;
+     operation->value = mode;
+ 
++    operation->pulse->leaving_call = (mode != CALL_AUDIO_MODE_CALL);
++
+     if (mode != CALL_AUDIO_MODE_CALL) {
+         /*
+          * When ending a call, we want to make sure the mic doesn't stay muted
+-- 
+2.56.0
+

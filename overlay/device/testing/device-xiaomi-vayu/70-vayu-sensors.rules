@@ -1,0 +1,2 @@
+# Start hexagonrpcd again when the SDSP comes back after an SLPI restart.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd-sdsp.service"

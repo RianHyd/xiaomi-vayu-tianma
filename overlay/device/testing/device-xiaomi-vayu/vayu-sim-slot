@@ -1,0 +1,109 @@
+#!/bin/sh
+# Keep the SIM chosen by the user across boots. With two SIMs the modem
+# runs dual SIM dual standby and uses the SIM of the primary GW
+# provisioning session; msm-modem-uim-selection puts it on the first slot
+# with a card.
+#
+#   vayu-sim-slot select   at boot, instead of msm-modem-uim-selection
+#   vayu-sim-slot set N    use the SIM in slot N from the next boot on
+#
+# Only done at boot: on a running modem the primary session can't be moved
+# from slot 2 back to slot 1 (QMI "Internal"), and the modem is left without
+# one until it restarts.
+set -eu
+
+STATE_DIR=/var/lib/vayu-sim-slot
+STATE="$STATE_DIR/primary"
+STOCK=/usr/libexec/msm-modem-uim-selection
+Q="qmicli --silent -pd qrtr://0"
+
+notify_ready() {
+	command -v systemd-notify > /dev/null && systemd-notify --ready || true
+}
+
+wait_modem() {
+	count=0
+	until $Q --uim-noop > /dev/null 2>&1; do
+		count=$((count + 1))
+		[ "$count" -ge 45 ] && { echo "No modem available."; return 1; }
+		sleep 1
+	done
+}
+
+card_status() {
+	$Q --uim-get-card-status
+}
+
+# slot of the primary GW session, empty if none
+primary_slot() {
+	printf '%s\n' "$1" | sed -n "s/.*Primary GW: *slot '\([0-9]*\)'.*/\1/p"
+}
+
+# AID of the USIM application on slot $2 of card status $1, empty if none
+usim_aid() {
+	printf '%s\n' "$1" | awk -v want="$2" '
+		/^Slot \[[0-9]+\]:/ { slot = $2; gsub(/[^0-9]/, "", slot); usim = 0; next }
+		/Card state:/ { present = ($0 ~ /present/) }
+		/Application type:/ { usim = ($0 ~ /usim/) }
+		/Application ID:/ { if (slot == want && usim && present) { getline; gsub(/[ \t]/, ""); print; exit } }'
+}
+
+# move the primary GW session to slot $1 (secondary to the other slot)
+move_primary() {
+	target=$1
+	cs=$(card_status)
+	aid=$(usim_aid "$cs" "$target")
+	[ -n "$aid" ] || { echo "No USIM application on slot $target."; return 1; }
+	if [ "$(primary_slot "$cs")" = "$target" ]; then
+		echo "Primary GW session already on slot $target."
+		return 0
+	fi
+	other=1; [ "$target" = 1 ] && other=2
+	other_aid=$(usim_aid "$cs" "$other")
+
+	$Q --uim-change-provisioning-session='activate=no,session-type=secondary-gw-provisioning' > /dev/null 2>&1 || true
+	$Q --uim-change-provisioning-session='activate=no,session-type=primary-gw-provisioning' > /dev/null 2>&1 || true
+	$Q --uim-change-provisioning-session="slot=$target,activate=yes,session-type=primary-gw-provisioning,aid=$aid" > /dev/null
+	if [ -n "$other_aid" ]; then
+		$Q --uim-change-provisioning-session="slot=$other,activate=yes,session-type=secondary-gw-provisioning,aid=$other_aid" > /dev/null 2>&1 || true
+	fi
+	echo "Primary GW session moved to slot $target."
+}
+
+case "${1:-}" in
+select)
+	saved=$(cat "$STATE" 2>/dev/null || true)
+	case "$saved" in
+	1|2) ;;
+	*) exec "$STOCK" ;;
+	esac
+	wait_modem || exit 2
+	cs=$(card_status)
+	echo "Saved slot $saved; sessions now: $(printf '%s\n' "$cs" | grep -E 'Primary GW|Secondary GW' | tr -s '\t ' ' ' | tr '\n' ';')"
+	# give the cards a few seconds, like msm-modem-uim-selection
+	count=0
+	until [ -n "$(usim_aid "$(card_status)" "$saved")" ]; do
+		count=$((count + 1))
+		if [ "$count" -ge "${SIM_WAIT_TIME:-4}" ]; then
+			echo "No usable SIM in saved slot $saved, using the default selection."
+			exec "$STOCK"
+		fi
+		sleep 1
+	done
+	move_primary "$saved"
+	notify_ready
+	;;
+set)
+	case "${2:-}" in
+	1|2) ;;
+	*) echo "usage: $0 set 1|2" >&2; exit 1 ;;
+	esac
+	mkdir -p "$STATE_DIR"
+	echo "$2" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+	echo "SIM slot $2 will be used from the next boot on."
+	;;
+*)
+	echo "usage: $0 select|set 1|2" >&2
+	exit 1
+	;;
+esac

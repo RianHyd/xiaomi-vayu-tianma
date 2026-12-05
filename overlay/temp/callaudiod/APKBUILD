@@ -1,0 +1,52 @@
+# Forked from Alpine to switch the card profile when the speaker and the
+# earpiece are in different UCM profiles, and to follow headphone and headset jacks there
+# Contributor: TimotheeLF <timotheel-f@protonmail.com>
+# Maintainer: TimotheeLF <timotheel-f@protonmail.com>
+pkgname=callaudiod
+_pkgver=0.1.99
+pkgver=9999$_pkgver
+pkgrel=0
+pkgdesc="Call audio routing daemon"
+url="https://gitlab.com/mobian1/callaudiod"
+arch="all"
+options="!pmb:crossdirect"
+license="GPL-3.0-or-later"
+makedepends="meson alsa-lib-dev appstream-dev glib-dev pulseaudio-dev"
+subpackages="
+	$pkgname-dev
+	$pkgname-libs
+	callaudiocli
+	"
+source="https://gitlab.com/mobian1/callaudiod/-/archive/$_pkgver/callaudiod-$_pkgver.tar.gz
+	0001-pulse-switch-card-profile-to-enable-the-speaker-on-s.patch
+	0002-pulse-follow-headphone-and-headset-jacks-across-spli.patch
+	"
+builddir="$srcdir/$pkgname-$_pkgver"
+
+build() {
+	abuild-meson -Db_lto=true . output
+	meson compile -C output
+}
+
+check() {
+	meson test --print-errorlogs -C output
+}
+
+package() {
+	depends="callaudiocli=$pkgver-r$pkgrel"
+	provider_priority=100
+
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+}
+
+callaudiocli() {
+	pkgdesc="CLI for callaudiod"
+
+	amove usr/bin/callaudiocli
+}
+
+sha512sums="
+8243189cae4ea2d37f7773eaaf1f66b80357ca2803adcaed3eb57f57fce80c13e0667f1be7bac00256318f2cc2f790c388f1d56496d22f34377c4d6a0b43e5c0  callaudiod-0.1.99.tar.gz
+c34089ae9bd18b5f0dfed6c61ad10f319c94d4ee5be1431dfea7502f134e43e327ea9b512f0b63f2bfb070c343c88508030e45068e5ed250663c64ce6096e372  0001-pulse-switch-card-profile-to-enable-the-speaker-on-s.patch
+12a407989b3177de0af549f8cb01205975c03b61f9bc1bf2eebf818d42533acc0e32a48ee9bbba8b766962274f86c3c4dea5a164c89839cad725854bb84abe42  0002-pulse-follow-headphone-and-headset-jacks-across-spli.patch
+"

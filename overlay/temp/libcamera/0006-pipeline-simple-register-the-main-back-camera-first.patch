@@ -1,0 +1,72 @@
+From 1cafa4d98bde4102f075d2249554e5aea0fed2e5 Mon Sep 17 00:00:00 2001
+From: hehcker <nedokakaa@gmail.com>
+Date: Mon, 30 Nov 2026 00:05:56 +0200
+Subject: [PATCH] pipeline: simple: register the main back camera first
+
+The simple pipeline handler registers its cameras in the order the
+sensor entities appear in the media graph, which is the order in which
+their drivers probed. With several sensors on one media device that
+order changes between boots, and so does the camera that applications
+show first.
+
+Register the back cameras first and, among cameras at the same location,
+the ones with the largest pixel array first. On a phone that puts the
+main camera first.
+---
+ src/libcamera/pipeline/simple/simple.cpp | 34 ++++++++++++++++++++++--
+ 1 file changed, 32 insertions(+), 2 deletions(-)
+
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index 35e0664..c1e8036 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -2061,14 +2061,44 @@ bool SimplePipelineHandler::matchDevice(std::shared_ptr<MediaDevice> media,
+ 		entities_[entity] = { std::move(video), std::move(subdev), {} };
+ 	}
+ 
+-	/* Initialize each pipeline and register a corresponding camera. */
+-	bool registered = false;
++	/* Initialize each pipeline. */
++	std::vector<std::unique_ptr<SimpleCameraData>> ready;
+ 
+ 	for (std::unique_ptr<SimpleCameraData> &data : pipelines) {
+ 		int ret = data->init();
+ 		if (ret < 0)
+ 			continue;
+ 
++		ready.push_back(std::move(data));
++	}
++
++	/*
++	 * Sensors are found in the order the kernel registered them, which
++	 * can change from boot to boot when they probe in parallel.
++	 * Applications commonly pick the first camera, so register the back
++	 * cameras first and among them the ones with the largest pixel array
++	 * first: on phones that is the main camera.
++	 */
++	auto sortKey = [](const std::unique_ptr<SimpleCameraData> &data) {
++		const ControlList &props = data->sensor_->properties();
++		int32_t location = props.get(properties::Location)
++					.value_or(properties::LocationExternal);
++		std::optional<Rectangle> area = props.get(properties::PixelArrayArea);
++		Size size = area ? area->size() : data->sensor_->resolution();
++
++		return std::make_pair(location != properties::LocationBack,
++				      -static_cast<int64_t>(size.width) * size.height);
++	};
++	std::stable_sort(ready.begin(), ready.end(),
++			 [&](const std::unique_ptr<SimpleCameraData> &a,
++			     const std::unique_ptr<SimpleCameraData> &b) {
++				 return sortKey(a) < sortKey(b);
++			 });
++
++	/* Register a camera for each pipeline. */
++	bool registered = false;
++
++	for (std::unique_ptr<SimpleCameraData> &data : ready) {
+ 		std::set<Stream *> streams;
+ 		std::transform(data->streams_.begin(), data->streams_.end(),
+ 			       std::inserter(streams, streams.end()),
+-- 
+2.56.1
+

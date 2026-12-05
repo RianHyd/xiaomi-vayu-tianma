@@ -1,0 +1,423 @@
+From 656ca41d218a5cd57e9e44daf5b38647c511d43f Mon Sep 17 00:00:00 2001
+From: hehcker <nedokakaa@gmail.com>
+Date: Sat, 28 Nov 2026 04:13:16 +0200
+Subject: [PATCH] Rotate motion sensors with the host output
+
+Waydroid shows Android in a window. When the host compositor rotates its
+output, the window rotates with it while Android still rotates itself from
+the accelerometer, so the two rotations add up.
+
+Track the transform of the built-in output through wlr-output-management
+and report accelerometer, gyroscope and magnetometer relative to the rotated
+output. Android then treats the window as its natural orientation.
+WAYDROID_SSC_NO_HOST_ROTATION disables this.
+---
+ CMakeLists.txt |  22 +++-
+ HostRotation.c | 274 +++++++++++++++++++++++++++++++++++++++++++++++++
+ HostRotation.h |  22 ++++
+ SensorSSC.cpp  |   5 +
+ 4 files changed, 320 insertions(+), 3 deletions(-)
+ create mode 100644 HostRotation.c
+ create mode 100644 HostRotation.h
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ecf0067..66fc922 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -18,13 +18,27 @@ pkg_check_modules(GBINDER REQUIRED libgbinder>=1.1.20)
+ option(WITH_SSC "Use libssc instead of SensorFW" OFF)
+ if(WITH_SSC)
+     pkg_check_modules(SSC REQUIRED libssc)
++    # Follow the rotation of the host output (wlr-output-management)
++    pkg_check_modules(WAYLAND_CLIENT REQUIRED wayland-client)
++    pkg_check_modules(WLR_PROTOCOLS REQUIRED wlr-protocols)
++    pkg_get_variable(WLR_PROTOCOLS_DIR wlr-protocols pkgdatadir)
++    find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
++    set(WLR_OUTPUT_XML ${WLR_PROTOCOLS_DIR}/unstable/wlr-output-management-unstable-v1.xml)
++    set(WLR_OUTPUT_H ${CMAKE_CURRENT_BINARY_DIR}/wlr-output-management-unstable-v1-client-protocol.h)
++    set(WLR_OUTPUT_C ${CMAKE_CURRENT_BINARY_DIR}/wlr-output-management-unstable-v1-protocol.c)
++    add_custom_command(OUTPUT ${WLR_OUTPUT_H}
++        COMMAND ${WAYLAND_SCANNER} client-header ${WLR_OUTPUT_XML} ${WLR_OUTPUT_H}
++        DEPENDS ${WLR_OUTPUT_XML})
++    add_custom_command(OUTPUT ${WLR_OUTPUT_C}
++        COMMAND ${WAYLAND_SCANNER} private-code ${WLR_OUTPUT_XML} ${WLR_OUTPUT_C}
++        DEPENDS ${WLR_OUTPUT_XML})
+ endif()
+ 
+ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -g -pthread")
+ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g -pthread")
+ 
+ if(WITH_SSC)
+-    set(BACKEND_SRCS SensorSSC.cpp)
++    set(BACKEND_SRCS SensorSSC.cpp HostRotation.c ${WLR_OUTPUT_H} ${WLR_OUTPUT_C})
+ else()
+     add_subdirectory(sensorfw-core)
+     set(BACKEND_SRCS SensorFW.cpp)
+@@ -48,8 +62,10 @@ target_link_libraries(waydroid-sensord PUBLIC
+ 
+ if(WITH_SSC)
+     target_compile_definitions(waydroid-sensord PUBLIC WAYDROID_SENSORS_SSC)
+-    target_link_libraries(waydroid-sensord PUBLIC ${SSC_LDFLAGS} ${SSC_LIBRARIES})
+-    target_include_directories(waydroid-sensord PUBLIC ${SSC_INCLUDE_DIRS})
++    target_link_libraries(waydroid-sensord PUBLIC ${SSC_LDFLAGS} ${SSC_LIBRARIES}
++        ${WAYLAND_CLIENT_LDFLAGS} ${WAYLAND_CLIENT_LIBRARIES})
++    target_include_directories(waydroid-sensord PUBLIC ${SSC_INCLUDE_DIRS}
++        ${WAYLAND_CLIENT_INCLUDE_DIRS} ${CMAKE_CURRENT_BINARY_DIR})
+ else()
+     target_link_libraries(waydroid-sensord PUBLIC sensorfw-core)
+     target_include_directories(waydroid-sensord PUBLIC sensorfw-core/include)
+diff --git a/HostRotation.c b/HostRotation.c
+new file mode 100644
+index 0000000..915ec45
+--- /dev/null
++++ b/HostRotation.c
+@@ -0,0 +1,274 @@
++/*
++ * Follows the transform of the host's built-in output through
++ * wlr-output-management, as phoc exposes it.
++ *
++ * Waydroid shows Android in a window. When the host compositor rotates its
++ * output, the window rotates with it while Android still rotates itself
++ * from the accelerometer. Report motion sensors relative to the rotated
++ * output, so that Android sees the window as its natural orientation.
++ *
++ * waydroid-sensord runs as root outside of the session. The Wayland socket
++ * is taken from WAYLAND_DISPLAY/XDG_RUNTIME_DIR when set, otherwise the
++ * first /run/user/<uid>/wayland-N socket is used.
++ */
++#include <glib.h>
++#include <glib-unix.h>
++#include <gutil_log.h>
++#include <glob.h>
++#include <stdlib.h>
++#include <string.h>
++#include <wayland-client.h>
++
++#include "HostRotation.h"
++#include "wlr-output-management-unstable-v1-client-protocol.h"
++
++#define RECONNECT_SECONDS 5
++
++struct head {
++    struct zwlr_output_head_v1 *head;
++    char *name;
++    int enabled;
++    int transform;
++    struct wl_list link;
++};
++
++static struct wl_display *display;
++static struct wl_registry *registry;
++static struct zwlr_output_manager_v1 *manager;
++static struct wl_list heads;
++static guint fd_source;
++static guint retry_source;
++static volatile int rotation;
++
++static void disconnect(void);
++static void schedule_reconnect(void);
++
++static void head_name(void *data, struct zwlr_output_head_v1 *, const char *name)
++{
++    struct head *h = (struct head *)data;
++    g_free(h->name);
++    h->name = g_strdup(name);
++}
++
++static void head_description(void *, struct zwlr_output_head_v1 *, const char *) {}
++static void head_physical_size(void *, struct zwlr_output_head_v1 *, int32_t, int32_t) {}
++static void head_mode(void *, struct zwlr_output_head_v1 *, struct zwlr_output_mode_v1 *) {}
++
++static void head_enabled(void *data, struct zwlr_output_head_v1 *, int32_t enabled)
++{
++    ((struct head *)data)->enabled = enabled;
++}
++
++static void head_current_mode(void *, struct zwlr_output_head_v1 *, struct zwlr_output_mode_v1 *) {}
++static void head_position(void *, struct zwlr_output_head_v1 *, int32_t, int32_t) {}
++
++static void head_transform(void *data, struct zwlr_output_head_v1 *, int32_t transform)
++{
++    ((struct head *)data)->transform = transform;
++}
++
++static void head_scale(void *, struct zwlr_output_head_v1 *, wl_fixed_t) {}
++
++static void head_finished(void *data, struct zwlr_output_head_v1 *)
++{
++    struct head *h = (struct head *)data;
++    wl_list_remove(&h->link);
++    zwlr_output_head_v1_destroy(h->head);
++    g_free(h->name);
++    g_free(h);
++}
++
++static const struct zwlr_output_head_v1_listener head_listener = {
++    .name = head_name,
++    .description = head_description,
++    .physical_size = head_physical_size,
++    .mode = head_mode,
++    .enabled = head_enabled,
++    .current_mode = head_current_mode,
++    .position = head_position,
++    .transform = head_transform,
++    .scale = head_scale,
++    .finished = head_finished,
++};
++
++static void manager_head(void *, struct zwlr_output_manager_v1 *, struct zwlr_output_head_v1 *head)
++{
++    struct head *h = g_new0(struct head, 1);
++    h->head = head;
++    wl_list_insert(&heads, &h->link);
++    zwlr_output_head_v1_add_listener(head, &head_listener, h);
++}
++
++static gboolean builtin(const struct head *h)
++{
++    return h->name && (g_str_has_prefix(h->name, "DSI") || g_str_has_prefix(h->name, "eDP"));
++}
++
++static void manager_done(void *, struct zwlr_output_manager_v1 *, uint32_t)
++{
++    struct head *h, *pick = NULL;
++
++    wl_list_for_each(h, &heads, link) {
++        if (builtin(h)) {
++            pick = h;
++            break;
++        }
++        if (!pick && h->enabled)
++            pick = h;
++    }
++    /* A blanked output is disabled; keep the last rotation then. */
++    if (!pick || !pick->enabled)
++        return;
++
++    int r = pick->transform & 3;
++    if (r != rotation)
++        GINFO("Host output %s rotated by %d degrees", pick->name, r * 90);
++    rotation = r;
++}
++
++static void manager_finished(void *, struct zwlr_output_manager_v1 *) {}
++
++static const struct zwlr_output_manager_v1_listener manager_listener = {
++    .head = manager_head,
++    .done = manager_done,
++    .finished = manager_finished,
++};
++
++static void registry_global(void *, struct wl_registry *reg, uint32_t name,
++                            const char *interface, uint32_t)
++{
++    if (!strcmp(interface, zwlr_output_manager_v1_interface.name) && !manager) {
++        manager = (struct zwlr_output_manager_v1 *)
++            wl_registry_bind(reg, name, &zwlr_output_manager_v1_interface, 1);
++        zwlr_output_manager_v1_add_listener(manager, &manager_listener, NULL);
++    }
++}
++
++static void registry_global_remove(void *, struct wl_registry *, uint32_t) {}
++
++static const struct wl_registry_listener registry_listener = {
++    .global = registry_global,
++    .global_remove = registry_global_remove,
++};
++
++static gboolean on_fd(gint, GIOCondition cond, gpointer)
++{
++    if ((cond & (G_IO_HUP | G_IO_ERR)) || wl_display_dispatch(display) < 0) {
++        GINFO("Lost the host Wayland connection");
++        fd_source = 0;
++        disconnect();
++        schedule_reconnect();
++        return G_SOURCE_REMOVE;
++    }
++    wl_display_flush(display);
++    return G_SOURCE_CONTINUE;
++}
++
++static struct wl_display *connect_display(void)
++{
++    struct wl_display *d;
++    glob_t g;
++
++    if (g_getenv("WAYLAND_DISPLAY") && g_getenv("XDG_RUNTIME_DIR"))
++        return wl_display_connect(NULL);
++
++    d = NULL;
++    if (glob("/run/user/*/wayland-[0-9]", 0, NULL, &g) == 0) {
++        for (size_t i = 0; i < g.gl_pathc && !d; i++)
++            d = wl_display_connect(g.gl_pathv[i]);
++        globfree(&g);
++    }
++    return d;
++}
++
++static gboolean try_connect(gpointer)
++{
++    retry_source = 0;
++    display = connect_display();
++    if (!display) {
++        schedule_reconnect();
++        return G_SOURCE_REMOVE;
++    }
++
++    registry = wl_display_get_registry(display);
++    wl_registry_add_listener(registry, &registry_listener, NULL);
++    if (wl_display_roundtrip(display) < 0 || !manager) {
++        GINFO("Host compositor without wlr-output-management, not following its rotation");
++        disconnect();
++        schedule_reconnect();
++        return G_SOURCE_REMOVE;
++    }
++    wl_display_roundtrip(display);
++    GINFO("Following the host output rotation");
++    fd_source = g_unix_fd_add(wl_display_get_fd(display),
++                              (GIOCondition)(G_IO_IN | G_IO_HUP | G_IO_ERR), on_fd, NULL);
++    wl_display_flush(display);
++    return G_SOURCE_REMOVE;
++}
++
++static void schedule_reconnect(void)
++{
++    if (!retry_source)
++        retry_source = g_timeout_add_seconds(RECONNECT_SECONDS, try_connect, NULL);
++}
++
++static void disconnect(void)
++{
++    struct head *h, *tmp;
++
++    if (fd_source) {
++        g_source_remove(fd_source);
++        fd_source = 0;
++    }
++    wl_list_for_each_safe(h, tmp, &heads, link) {
++        wl_list_remove(&h->link);
++        zwlr_output_head_v1_destroy(h->head);
++        g_free(h->name);
++        g_free(h);
++    }
++    if (manager) {
++        zwlr_output_manager_v1_destroy(manager);
++        manager = NULL;
++    }
++    if (registry) {
++        wl_registry_destroy(registry);
++        registry = NULL;
++    }
++    if (display) {
++        wl_display_disconnect(display);
++        display = NULL;
++    }
++}
++
++void host_rotation_init(void)
++{
++    if (g_getenv("WAYDROID_SSC_NO_HOST_ROTATION"))
++        return;
++    wl_list_init(&heads);
++    try_connect(NULL);
++}
++
++int host_rotation_get(void)
++{
++    return rotation;
++}
++
++void host_rotation_apply(float *x, float *y)
++{
++    float vx = *x, vy = *y;
++
++    switch (rotation) {
++    case 1: /* 90 degrees counter-clockwise */
++        *x = vy;
++        *y = -vx;
++        break;
++    case 2:
++        *x = -vx;
++        *y = -vy;
++        break;
++    case 3:
++        *x = -vy;
++        *y = vx;
++        break;
++    }
++}
+diff --git a/HostRotation.h b/HostRotation.h
+new file mode 100644
+index 0000000..bb2d1d4
+--- /dev/null
++++ b/HostRotation.h
+@@ -0,0 +1,22 @@
++/*
++ * Rotation of the host display, so that motion sensors can be reported in
++ * the frame of the Waydroid window instead of the device frame.
++ */
++#pragma once
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* Start tracking the built-in output on the default GLib main context. */
++void host_rotation_init(void);
++
++/* Counter-clockwise rotation of the output content: 0, 1, 2 or 3 quarter turns. */
++int host_rotation_get(void);
++
++/* Rotate an x/y vector from the device frame into the window frame. */
++void host_rotation_apply(float *x, float *y);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/SensorSSC.cpp b/SensorSSC.cpp
+index 8871196..5d818d6 100644
+--- a/SensorSSC.cpp
++++ b/SensorSSC.cpp
+@@ -31,6 +31,7 @@
+  */
+ 
+ #include "SensorFW.h"
++#include "HostRotation.h"
+ 
+ #include <errno.h>
+ #include <time.h>
+@@ -130,6 +131,7 @@ static void accelerometer_cb(SSCSensorAccelerometer *, gfloat x, gfloat y, gfloa
+ {
+     SscData *d = (SscData *)user_data;
+     apply_matrix(d, &x, &y, &z);
++    host_rotation_apply(&x, &y);
+     /* m/s^2 -> mG */
+     d->event[ID_ACCELEROMETER].x = x * 1000.0f / 9.80665f;
+     d->event[ID_ACCELEROMETER].y = y * 1000.0f / 9.80665f;
+@@ -141,6 +143,7 @@ static void gyroscope_cb(SSCSensorGyroscope *, gfloat x, gfloat y, gfloat z, gpo
+ {
+     SscData *d = (SscData *)user_data;
+     apply_matrix(d, &x, &y, &z);
++    host_rotation_apply(&x, &y);
+     /* rad/s -> mdps */
+     d->event[ID_GYROSCOPE].x = x * 180000.0f / (float)M_PI;
+     d->event[ID_GYROSCOPE].y = y * 180000.0f / (float)M_PI;
+@@ -151,6 +154,7 @@ static void gyroscope_cb(SSCSensorGyroscope *, gfloat x, gfloat y, gfloat z, gpo
+ static void magnetometer_cb(SSCSensorMagnetometer *, gfloat x, gfloat y, gfloat z, gpointer user_data)
+ {
+     SscData *d = (SscData *)user_data;
++    host_rotation_apply(&x, &y);
+     /* uT -> nT */
+     d->event[ID_MAGNETIC_FIELD].x = x * 1000.0f;
+     d->event[ID_MAGNETIC_FIELD].y = y * 1000.0f;
+@@ -286,6 +290,7 @@ SensorFW::SensorFW()
+ 
+     data = g_new0(SscData, 1);
+     parse_matrix(data);
++    host_rotation_init();
+ 
+     for (int id : ids) {
+         g_autoptr(GError) error = NULL;
+-- 
+2.56.1
+
