@@ -1,0 +1,4303 @@
+From patchwork Wed Dec  9 09:17:41 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29197
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id DA52BC3259
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:18:17 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id 752406AB1B;
+	Wed,  9 Dec 2026 10:18:17 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="JemPCmb0"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.129.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id A32176AAB6
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:18:14 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796807894;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=qe5yAfJ/EL8YaMJRU7xGXd1699bgyk57AwdKb4wQotA=;
+	b=JemPCmb01lhLw+CFlEmXbs9fHB+GHJIvH5M3qhVsyznCRi6BX0bmEbt6IEEq8EH+BCP5kY
+	S/pCwzAi4VX54JVJAT+kxd8rFLt5PGE95z2cke90QyTgz4+urmPkSdFyNE6ic8Fs+vYb0t
+	VxpYONUvg+C7h6WPeu4q7+VBjmlgmPI=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-05.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-54-186-198-63.us-west-2.compute.amazonaws.com [54.186.198.63])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-455-RMlKuVHYNo2pJ1mgKbE9_A-1;
+	Wed, 9 Dec 2026 09:18:09 +0000
+X-MC-Unique: RMlKuVHYNo2pJ1mgKbE9_A-1
+X-Mimecast-MFC-AGG-ID: RMlKuVHYNo2pJ1mgKbE9_A_1796807887
+Received: from mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	[10.30.177.12])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-05.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id C1484192E242; Wed,  9 Dec 2026 09:18:06 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id E8DDC19560A6; Wed,  9 Dec 2026 09:18:04 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 01/17] libcamera: software_isp: Let a single point decide
+	about computing stats
+Date: Wed,  9 Dec 2026 10:17:41 +0100
+Message-ID: <20261209091757.21557-2-mzamazal@redhat.com>
+In-Reply-To: <20261209091757.21557-1-mzamazal@redhat.com>
+References: <20261209091757.21557-1-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.0 on 10.30.177.12
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: _SgbQ8jGHL9gcYAVoqo8FnP_3pDznOaWS1NMuPifa28_1796807887
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+Currently, the decision whether to compute stats for a given frame is
+implemented in SwStatsCpu in several places and duplicated in
+debayer_egl.cpp.  Let's decide it solely in SwStatsCpu.  This will also
+help if a more flexible or complex update frequency is introduced,
+e.g. to support stats for autofocus.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ .../internal/software_isp/swstats_cpu.h       | 21 ++++++++++---------
+ src/libcamera/software_isp/debayer_egl.cpp    |  6 +++---
+ src/libcamera/software_isp/swstats_cpu.cpp    | 16 +++++++++++---
+ 3 files changed, 27 insertions(+), 16 deletions(-)
+
+diff --git a/include/libcamera/internal/software_isp/swstats_cpu.h b/include/libcamera/internal/software_isp/swstats_cpu.h
+index 551870921..615049084 100644
+--- a/include/libcamera/internal/software_isp/swstats_cpu.h
++++ b/include/libcamera/internal/software_isp/swstats_cpu.h
+@@ -38,14 +38,6 @@ public:
+ 	SwStatsCpu(const CameraManager &cm);
+ 	~SwStatsCpu() = default;
+ 
+-	/*
+-	 * The combination of pipeline + sensor delays means that
+-	 * exposure changes can take up to 3 frames to get applied,
+-	 * Run stats once every 4 frames to ensure any previous
+-	 * exposure changes have been applied.
+-	 */
+-	static constexpr uint32_t kStatPerNumFrames = 4;
+-
+ 	bool isValid() const { return sharedStats_.fd().isValid(); }
+ 
+ 	const SharedFD &getStatsFD() { return sharedStats_.fd(); }
+@@ -54,13 +46,14 @@ public:
+ 
+ 	int configure(const StreamConfiguration &inputCfg, unsigned int statsBufferCount = 1);
+ 	void setWindow(const Rectangle &window);
++	bool updating(uint32_t frame);
+ 	void startFrame(uint32_t frame);
+ 	void finishFrame(uint32_t frame, uint32_t bufferId);
+ 	void processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuffer &input);
+ 
+ 	void processLine0(uint32_t frame, unsigned int y, const uint8_t *src[], unsigned int statsBufferIndex = 0)
+ 	{
+-		if (frame % kStatPerNumFrames)
++		if (!updating(frame))
+ 			return;
+ 
+ 		if ((y & ySkipMask_) || y < static_cast<unsigned int>(window_.y) ||
+@@ -72,7 +65,7 @@ public:
+ 
+ 	void processLine2(uint32_t frame, unsigned int y, const uint8_t *src[], unsigned int statsBufferIndex = 0)
+ 	{
+-		if (frame % kStatPerNumFrames)
++		if (!updating(frame))
+ 			return;
+ 
+ 		if ((y & ySkipMask_) || y < static_cast<unsigned int>(window_.y) ||
+@@ -88,6 +81,14 @@ private:
+ 	using statsProcessFn = void (SwStatsCpu::*)(const uint8_t *src[], SwIspStats &stats);
+ 	using processFrameFn = void (SwStatsCpu::*)(MappedFrameBuffer &in);
+ 
++	/*
++	 * The combination of pipeline + sensor delays means that
++	 * exposure changes can take up to 3 frames to get applied,
++	 * Run stats once every 4 frames to ensure any previous
++	 * exposure changes have been applied.
++	 */
++	static constexpr uint32_t kStatPerNumFrames = 4;
++
+ 	int setupStandardBayerOrder(BayerFormat::Order order);
+ 	/* Bayer 8 bpp unpacked */
+ 	void statsBGGR8Line0(const uint8_t *src[], SwIspStats &stats);
+diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
+index 33933b11d..af5eaab93 100644
+--- a/src/libcamera/software_isp/debayer_egl.cpp
++++ b/src/libcamera/software_isp/debayer_egl.cpp
+@@ -646,9 +646,7 @@ void DebayerEGL::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
+ 	metadata.planes()[0].bytesused = output->planes()[0].length;
+ 
+ 	/* Calculate stats for the whole frame */
+-	if (frame % SwStatsCpu::kStatPerNumFrames) {
+-		stats_->finishFrame(frame, 0);
+-	} else {
++	if (stats_->updating(frame)) {
+ 		if (!inMapped) {
+ 			/*
+ 			 * The buffer was directly imported into EGL and thus
+@@ -660,6 +658,8 @@ void DebayerEGL::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
+ 			inMapped.emplace(input, MappedFrameBuffer::MapFlag::Read);
+ 		}
+ 		stats_->processFrame(frame, 0, inMapped.value());
++	} else {
++		stats_->finishFrame(frame, 0);
+ 	}
+ 	inDmaSyncer.reset();
+ 
+diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
+index 74633815e..0aa5597a9 100644
+--- a/src/libcamera/software_isp/swstats_cpu.cpp
++++ b/src/libcamera/software_isp/swstats_cpu.cpp
+@@ -398,7 +398,7 @@ void SwStatsCpu::statsGBRG12PLine0(const uint8_t *src[], SwIspStats &stats)
+  */
+ void SwStatsCpu::startFrame(uint32_t frame)
+ {
+-	if (frame % kStatPerNumFrames)
++	if (!updating(frame))
+ 		return;
+ 
+ 	if (window_.width == 0)
+@@ -420,7 +420,7 @@ void SwStatsCpu::startFrame(uint32_t frame)
+  */
+ void SwStatsCpu::finishFrame(uint32_t frame, uint32_t bufferId)
+ {
+-	bool valid = frame % kStatPerNumFrames == 0;
++	bool valid = updating(frame);
+ 
+ 	if (valid) {
+ 		sharedStats_->sum_ = RGB<uint64_t>({ 0, 0, 0 });
+@@ -622,7 +622,7 @@ void SwStatsCpu::processBayerFrame2(MappedFrameBuffer &in)
+  */
+ void SwStatsCpu::processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuffer &input)
+ {
+-	if (frame % kStatPerNumFrames) {
++	if (!updating(frame)) {
+ 		finishFrame(frame, bufferId);
+ 		return;
+ 	}
+@@ -634,4 +634,14 @@ void SwStatsCpu::processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuff
+ 	bench_.finishFrame();
+ }
+ 
++/**
++ * \brief Determine whether stats update is required for the given frame
++ * \param[in] frame The frame number
++ * \return Whether the stats are updated for the given frame
++ */
++bool SwStatsCpu::updating(uint32_t frame)
++{
++	return frame % kStatPerNumFrames == 0;
++}
++
+ } /* namespace libcamera */
+
+From patchwork Wed Dec  9 09:17:42 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29198
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id B5F9EC3259
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:18:19 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id 96A066AB09;
+	Wed,  9 Dec 2026 10:18:18 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="Ssh9Vap4"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.129.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id AF1006AB05
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:18:14 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796807894;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=G0Ek+EmXuyrxKFpT0U+4PQU+aA0HBdfkCRPZlPzszis=;
+	b=Ssh9Vap4YAp2UEsV1gVRak7sCM3PfwrUEFSe+DK1hFeZcf0dyUixBl4AsxGqsH8QjA1ZMk
+	4isICfYaKwWeRxhgyhRA8yGSlMYKOI9GgxPoXbvcOosL+b17e1X3S4STGQ6agwuPHudpIl
+	dSToVQd8F8ZL91LwQFiQMMVS3KawKkc=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-01.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-54-186-198-63.us-west-2.compute.amazonaws.com [54.186.198.63])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-479-gJESAL4oNtCm60i1Bs8UwQ-1;
+	Wed, 9 Dec 2026 09:18:11 +0000
+X-MC-Unique: gJESAL4oNtCm60i1Bs8UwQ-1
+X-Mimecast-MFC-AGG-ID: gJESAL4oNtCm60i1Bs8UwQ_1796807890
+Received: from mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	[10.30.177.12])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-01.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id 6A9C8193616D; Wed,  9 Dec 2026 09:18:09 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id 284A019560A3; Wed,  9 Dec 2026 09:18:06 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 02/17] ipa: ipu3: Move non-specific parts of Af to libipa
+Date: Wed,  9 Dec 2026 10:17:42 +0100
+Message-ID: <20261209091757.21557-3-mzamazal@redhat.com>
+In-Reply-To: <20261209091757.21557-1-mzamazal@redhat.com>
+References: <20261209091757.21557-1-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.0 on 10.30.177.12
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: pQCfLSzEvejzbch653ym59HDpNwh7qtdKVsnk3WVoCU_1796807890
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+Some parts of the ipu3 autofocus algorithm could be reused by other
+pipelines, most notably softisp.  Let's move the parts of the algorithm
+that are not specific to the IPU3 hardware to libipa and use them from
+there in ipu3.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ src/ipa/ipu3/algorithms/af.cpp | 219 +-----------------------
+ src/ipa/ipu3/algorithms/af.h   |  27 +--
+ src/ipa/ipu3/ipa_context.cpp   |  17 +-
+ src/ipa/ipu3/ipa_context.h     |   8 +-
+ src/ipa/libipa/af.cpp          | 299 +++++++++++++++++++++++++++++++++
+ src/ipa/libipa/af.h            |  69 ++++++++
+ src/ipa/libipa/meson.build     |   2 +
+ 7 files changed, 382 insertions(+), 259 deletions(-)
+ create mode 100644 src/ipa/libipa/af.cpp
+ create mode 100644 src/ipa/libipa/af.h
+
+diff --git a/src/ipa/ipu3/algorithms/af.cpp b/src/ipa/ipu3/algorithms/af.cpp
+index e796b06a2..bb412e165 100644
+--- a/src/ipa/ipu3/algorithms/af.cpp
++++ b/src/ipa/ipu3/algorithms/af.cpp
+@@ -59,25 +59,6 @@ namespace ipa::ipu3::algorithms {
+ 
+ LOG_DEFINE_CATEGORY(IPU3Af)
+ 
+-/**
+- * Maximum focus steps of the VCM control
+- * \todo should be obtained from the VCM driver
+- */
+-static constexpr uint32_t kMaxFocusSteps = 1023;
+-
+-/* Minimum focus step for searching appropriate focus */
+-static constexpr uint32_t kCoarseSearchStep = 30;
+-static constexpr uint32_t kFineSearchStep = 1;
+-
+-/* Max ratio of variance change, 0.0 < kMaxChange < 1.0 */
+-static constexpr double kMaxChange = 0.5;
+-
+-/* The numbers of frame to be ignored, before performing focus scan. */
+-static constexpr uint32_t kIgnoreFrame = 10;
+-
+-/* Fine scan range 0 < kFineRange < 1 */
+-static constexpr double kFineRange = 0.05;
+-
+ /* Settings for IPU3 AF filter */
+ static struct ipu3_uapi_af_filter_config afFilterConfigDefault = {
+ 	.y1_coeff_0 = { 0, 1, 3, 7 },
+@@ -105,8 +86,6 @@ static struct ipu3_uapi_af_filter_config afFilterConfigDefault = {
+  * image.
+  */
+ Af::Af()
+-	: focus_(0), bestFocus_(0), currentVariance_(0.0), previousVariance_(0.0),
+-	  coarseCompleted_(false), fineCompleted_(false)
+ {
+ }
+ 
+@@ -162,18 +141,7 @@ int Af::configure(IPAContext &context, const IPAConfigInfo &configInfo)
+ 	grid.y_start = utils::alignDown(start.y, 2);
+ 	grid.y_start |= IPU3_UAPI_GRID_Y_START_EN;
+ 
+-	/* Initial max focus step */
+-	maxStep_ = kMaxFocusSteps;
+-
+-	/* Initial frame ignore counter */
+-	afIgnoreFrameReset();
+-
+-	/* Initial focus value */
+-	context.activeState.af.focus = 0;
+-	/* Maximum variance of the AF statistics */
+-	context.activeState.af.maxVariance = 0;
+-	/* The stable AF value flag. if it is true, the AF should be in a stable state. */
+-	context.activeState.af.stable = false;
++	afAlgo_.configure(context.activeState.af);
+ 
+ 	return 0;
+ }
+@@ -194,151 +162,6 @@ void Af::prepare(IPAContext &context,
+ 	params->use.acc_af = 1;
+ }
+ 
+-/**
+- * \brief AF coarse scan
+- * \param[in] context The shared IPA context
+- *
+- * Find a near focused image using a coarse step. The step is determined by
+- * kCoarseSearchStep.
+- */
+-void Af::afCoarseScan(IPAContext &context)
+-{
+-	if (coarseCompleted_)
+-		return;
+-
+-	if (afNeedIgnoreFrame())
+-		return;
+-
+-	if (afScan(context, kCoarseSearchStep)) {
+-		coarseCompleted_ = true;
+-		context.activeState.af.maxVariance = 0;
+-		focus_ = context.activeState.af.focus -
+-			 (context.activeState.af.focus * kFineRange);
+-		context.activeState.af.focus = focus_;
+-		previousVariance_ = 0;
+-		maxStep_ = std::clamp(focus_ + static_cast<uint32_t>((focus_ * kFineRange)),
+-				      0U, kMaxFocusSteps);
+-	}
+-}
+-
+-/**
+- * \brief AF fine scan
+- * \param[in] context The shared IPA context
+- *
+- * Find an optimum lens position with moving 1 step for each search.
+- */
+-void Af::afFineScan(IPAContext &context)
+-{
+-	if (!coarseCompleted_)
+-		return;
+-
+-	if (afNeedIgnoreFrame())
+-		return;
+-
+-	if (afScan(context, kFineSearchStep)) {
+-		context.activeState.af.stable = true;
+-		fineCompleted_ = true;
+-	}
+-}
+-
+-/**
+- * \brief AF reset
+- * \param[in] context The shared IPA context
+- *
+- * Reset all the parameters to start over the AF process.
+- */
+-void Af::afReset(IPAContext &context)
+-{
+-	if (afNeedIgnoreFrame())
+-		return;
+-
+-	context.activeState.af.maxVariance = 0;
+-	context.activeState.af.focus = 0;
+-	focus_ = 0;
+-	context.activeState.af.stable = false;
+-	ignoreCounter_ = kIgnoreFrame;
+-	previousVariance_ = 0.0;
+-	coarseCompleted_ = false;
+-	fineCompleted_ = false;
+-	maxStep_ = kMaxFocusSteps;
+-}
+-
+-/**
+- * \brief AF variance comparison
+- * \param[in] context The IPA context
+- * \param[in] min_step The VCM movement step
+- *
+- * We always pick the largest variance to replace the previous one. The image
+- * with a larger variance also indicates it is a clearer image than previous
+- * one. If we find a negative derivative, we return immediately.
+- *
+- * \return True, if it finds a AF value.
+- */
+-bool Af::afScan(IPAContext &context, int min_step)
+-{
+-	if (focus_ > maxStep_) {
+-		/* If reach the max step, move lens to the position. */
+-		context.activeState.af.focus = bestFocus_;
+-		return true;
+-	} else {
+-		/*
+-		 * Find the maximum of the variance by estimating its
+-		 * derivative. If the direction changes, it means we have
+-		 * passed a maximum one step before.
+-		 */
+-		if ((currentVariance_ - context.activeState.af.maxVariance) >=
+-		    -(context.activeState.af.maxVariance * 0.1)) {
+-			/*
+-			 * Positive and zero derivative:
+-			 * The variance is still increasing. The focus could be
+-			 * increased for the next comparison. Also, the max variance
+-			 * and previous focus value are updated.
+-			 */
+-			bestFocus_ = focus_;
+-			focus_ += min_step;
+-			context.activeState.af.focus = focus_;
+-			context.activeState.af.maxVariance = currentVariance_;
+-		} else {
+-			/*
+-			 * Negative derivative:
+-			 * The variance starts to decrease which means the maximum
+-			 * variance is found. Set focus step to previous good one
+-			 * then return immediately.
+-			 */
+-			context.activeState.af.focus = bestFocus_;
+-			return true;
+-		}
+-	}
+-
+-	previousVariance_ = currentVariance_;
+-	LOG(IPU3Af, Debug) << " Previous step is "
+-			   << bestFocus_
+-			   << " Current step is "
+-			   << focus_;
+-	return false;
+-}
+-
+-/**
+- * \brief Determine the frame to be ignored
+- * \return Return True if the frame should be ignored, false otherwise
+- */
+-bool Af::afNeedIgnoreFrame()
+-{
+-	if (ignoreCounter_ == 0)
+-		return false;
+-	else
+-		ignoreCounter_--;
+-	return true;
+-}
+-
+-/**
+- * \brief Reset frame ignore counter
+- */
+-void Af::afIgnoreFrameReset()
+-{
+-	ignoreCounter_ = kIgnoreFrame;
+-}
+-
+ /**
+  * \brief Estimate variance
+  * \param[in] y_items The AF filter data set from the IPU3 statistics buffer
+@@ -373,33 +196,6 @@ double Af::afEstimateVariance(std::span<const y_table_item_t> y_items, bool isY1
+ 	return var_sum / y_items.size();
+ }
+ 
+-/**
+- * \brief Determine out-of-focus situation
+- * \param[in] context The IPA context
+- *
+- * Out-of-focus means that the variance change rate for a focused and a new
+- * variance is greater than a threshold.
+- *
+- * \return True if the variance threshold is crossed indicating lost focus,
+- * false otherwise
+- */
+-bool Af::afIsOutOfFocus(IPAContext &context)
+-{
+-	const uint32_t diff_var = std::abs(currentVariance_ -
+-					   context.activeState.af.maxVariance);
+-	const double var_ratio = diff_var / context.activeState.af.maxVariance;
+-
+-	LOG(IPU3Af, Debug) << "Variance change rate: "
+-			   << var_ratio
+-			   << " Current VCM step: "
+-			   << context.activeState.af.focus;
+-
+-	if (var_ratio > kMaxChange)
+-		return true;
+-	else
+-		return false;
+-}
+-
+ /**
+  * \brief Determine the max contrast image and lens position
+  * \param[in] context The IPA context
+@@ -438,17 +234,8 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
+ 	 * For coarse: y1 are used.
+ 	 * For fine: y2 results are used.
+ 	 */
+-	currentVariance_ = afEstimateVariance(y_items, !coarseCompleted_);
+-
+-	if (!context.activeState.af.stable) {
+-		afCoarseScan(context);
+-		afFineScan(context);
+-	} else {
+-		if (afIsOutOfFocus(context))
+-			afReset(context);
+-		else
+-			afIgnoreFrameReset();
+-	}
++	double variance = afEstimateVariance(y_items, !afAlgo_.coarseCompleted());
++	afAlgo_.process(context.activeState.af, variance);
+ }
+ 
+ REGISTER_IPA_ALGORITHM(Af, "Af")
+diff --git a/src/ipa/ipu3/algorithms/af.h b/src/ipa/ipu3/algorithms/af.h
+index 320b67496..fcf1c9cf6 100644
+--- a/src/ipa/ipu3/algorithms/af.h
++++ b/src/ipa/ipu3/algorithms/af.h
+@@ -13,6 +13,8 @@
+ 
+ #include <libcamera/geometry.h>
+ 
++#include "libipa/af.h"
++
+ #include "algorithm.h"
+ 
+ namespace libcamera {
+@@ -40,32 +42,9 @@ public:
+ 		     ControlList &metadata) override;
+ 
+ private:
+-	void afCoarseScan(IPAContext &context);
+-	void afFineScan(IPAContext &context);
+-	bool afScan(IPAContext &context, int min_step);
+-	void afReset(IPAContext &context);
+-	bool afNeedIgnoreFrame();
+-	void afIgnoreFrameReset();
+ 	double afEstimateVariance(std::span<const y_table_item_t> y_items, bool isY1);
+ 
+-	bool afIsOutOfFocus(IPAContext &context);
+-
+-	/* VCM step configuration. It is the current setting of the VCM step. */
+-	uint32_t focus_;
+-	/* The best VCM step. It is a local optimum VCM step during scanning. */
+-	uint32_t bestFocus_;
+-	/* Current AF statistic variance. */
+-	double currentVariance_;
+-	/* The frames are ignore before starting measuring. */
+-	uint32_t ignoreCounter_;
+-	/* It is used to determine the derivative during scanning */
+-	double previousVariance_;
+-	/* The designated maximum range of focus scanning. */
+-	uint32_t maxStep_;
+-	/* If the coarse scan completes, it is set to true. */
+-	bool coarseCompleted_;
+-	/* If the fine scan completes, it is set to true. */
+-	bool fineCompleted_;
++	AfAlgorithm afAlgo_;
+ };
+ 
+ } /* namespace ipa::ipu3::algorithms */
+diff --git a/src/ipa/ipu3/ipa_context.cpp b/src/ipa/ipu3/ipa_context.cpp
+index 6632c6f45..9f628cb45 100644
+--- a/src/ipa/ipu3/ipa_context.cpp
++++ b/src/ipa/ipu3/ipa_context.cpp
+@@ -88,22 +88,13 @@ namespace libcamera::ipa::ipu3 {
+  */
+ 
+ /**
+- * \var IPAActiveState::af
+- * \brief Context for the Automatic Focus algorithm
+- *
+- * \var IPAActiveState::af.focus
+- * \brief Current position of the lens
+- *
+- * \var IPAActiveState::af.maxVariance
+- * \brief The maximum variance of the current image
+- *
+- * \var IPAActiveState::af.stable
+- * \brief It is set to true, if the best focus is found
++ * \var IPASessionConfiguration::agc
++ * \brief AGC parameters configuration of the IPA
+  */
+ 
+ /**
+- * \var IPASessionConfiguration::agc
+- * \brief AGC parameters configuration of the IPA
++ * \var IPAActiveState::af
++ * \brief Autofocus state
+  */
+ 
+ /**
+diff --git a/src/ipa/ipu3/ipa_context.h b/src/ipa/ipu3/ipa_context.h
+index fde628c22..ca3a9fc9d 100644
+--- a/src/ipa/ipu3/ipa_context.h
++++ b/src/ipa/ipu3/ipa_context.h
+@@ -24,6 +24,7 @@
+ #include <libipa/fc_queue.h>
+ #include <libipa/gamma.h>
+ #include <libipa/lsc.h>
++#include "libipa/af.h"
+ 
+ namespace libcamera {
+ 
+@@ -44,12 +45,7 @@ struct IPASessionConfiguration {
+ };
+ 
+ struct IPAActiveState {
+-	struct {
+-		uint32_t focus;
+-		double maxVariance;
+-		bool stable;
+-	} af;
+-
++	ipa::af::ActiveState af;
+ 	agc::ActiveState agc;
+ 	ipa::awb::ActiveState awb;
+ 	ipa::ccm::ActiveState ccm;
+diff --git a/src/ipa/libipa/af.cpp b/src/ipa/libipa/af.cpp
+new file mode 100644
+index 000000000..492d65d1e
+--- /dev/null
++++ b/src/ipa/libipa/af.cpp
+@@ -0,0 +1,299 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Copyright (C) 2021-2026 Red Hat
++ *
++ * Autofocus algorithm
++ */
++
++#include "af.h"
++
++namespace libcamera {
++
++namespace ipa {
++
++LOG_DEFINE_CATEGORY(Af)
++
++namespace af {
++
++/**
++ * \struct ActiveState
++ * \brief Autofocus algorithm state
++ *
++ * \var ActiveState::focus
++ * \brief The focus value for the V4L2 control
++ *
++ * \var ActiveState::maxVariance
++ * \brief Maximum variance of the AF statistics
++ *
++ * \var ActiveState::stable
++ * \brief Flag determining whether focus is in a stable state
++ */
++
++} /* namespace af */
++
++/**
++ * \class AfAlgorithm
++ * \brief Implementation of a common autofocus algorithm
++ *
++ * The algorithm is provided with a single variance value in
++ * \a AfAlgorithm::process and adjusts \a ActiveState::focus accordingly.
++ */
++
++/**
++ * Maximum focus steps of the VCM control
++ * \todo should be obtained from the VCM driver
++ */
++static constexpr uint32_t kMaxFocusSteps = 1023;
++
++/* Minimum focus step for searching appropriate focus */
++static constexpr uint32_t kCoarseSearchStep = 30;
++static constexpr uint32_t kFineSearchStep = 1;
++
++/* Max ratio of variance change, 0.0 < kMaxChange < 1.0 */
++static constexpr double kMaxChange = 0.5;
++
++/* The numbers of frame to be ignored, before performing focus scan. */
++static constexpr uint32_t kIgnoreFrame = 10;
++
++/* Fine scan range 0 < kFineRange < 1 */
++static constexpr double kFineRange = 0.05;
++
++AfAlgorithm::AfAlgorithm()
++	: focus_(0), bestFocus_(0), currentVariance_(0.0), previousVariance_(0.0),
++	  coarseCompleted_(false), fineCompleted_(false)
++{
++}
++
++/**
++ * \fn AfAlgorithm::coarseCompleted()
++ * \brief Return whether the coarse autofocus scan is completed
++ */
++
++/**
++ * \brief AF coarse scan
++ * \param[in] state The autofocus state
++ *
++ * Find a near focused image using a coarse step. The step is determined by
++ * kCoarseSearchStep.
++ */
++void AfAlgorithm::afCoarseScan(af::ActiveState &state)
++{
++	if (coarseCompleted_)
++		return;
++
++	if (afNeedIgnoreFrame())
++		return;
++
++	if (afScan(state, kCoarseSearchStep)) {
++		coarseCompleted_ = true;
++		state.maxVariance = 0;
++		focus_ = state.focus -
++			 (state.focus * kFineRange);
++		state.focus = focus_;
++		previousVariance_ = 0;
++		maxStep_ = std::clamp(focus_ + static_cast<uint32_t>((focus_ * kFineRange)),
++				      0U, kMaxFocusSteps);
++	}
++}
++
++/**
++ * \brief AF fine scan
++ * \param[in] state The autofocus state
++ *
++ * Find an optimum lens position with moving 1 step for each search.
++ */
++void AfAlgorithm::afFineScan(af::ActiveState &state)
++{
++	if (!coarseCompleted_)
++		return;
++
++	if (afNeedIgnoreFrame())
++		return;
++
++	if (afScan(state, kFineSearchStep)) {
++		state.stable = true;
++		fineCompleted_ = true;
++	}
++}
++
++/**
++ * \brief AF reset
++ * \param[in] state The autofocus state
++ *
++ * Reset all the parameters to start over the AF process.
++ */
++void AfAlgorithm::afReset(af::ActiveState &state)
++{
++	if (afNeedIgnoreFrame())
++		return;
++
++	state.maxVariance = 0;
++	state.focus = 0;
++	focus_ = 0;
++	state.stable = false;
++	ignoreCounter_ = kIgnoreFrame;
++	previousVariance_ = 0.0;
++	coarseCompleted_ = false;
++	fineCompleted_ = false;
++	maxStep_ = kMaxFocusSteps;
++}
++
++/**
++ * \brief AF variance comparison
++ * \param[in] state The autofocus state
++ * \param[in] min_step The VCM movement step
++ *
++ * We always pick the largest variance to replace the previous one. The image
++ * with a larger variance also indicates it is a clearer image than previous
++ * one. If we find a negative derivative, we return immediately.
++ *
++ * \return True, if it finds a AF value
++ */
++bool AfAlgorithm::afScan(af::ActiveState &state, int min_step)
++{
++	if (focus_ > maxStep_) {
++		/* If reach the max step, move lens to the position. */
++		state.focus = bestFocus_;
++		return true;
++	} else {
++		/*
++		 * Find the maximum of the variance by estimating its
++		 * derivative. If the direction changes, it means we have
++		 * passed a maximum one step before.
++		 */
++		if ((currentVariance_ - state.maxVariance) >=
++		    -(state.maxVariance * 0.1)) {
++			/*
++			 * Positive and zero derivative:
++			 * The variance is still increasing. The focus could be
++			 * increased for the next comparison. Also, the max variance
++			 * and previous focus value are updated.
++			 */
++			bestFocus_ = focus_;
++			focus_ += min_step;
++			state.focus = focus_;
++			state.maxVariance = currentVariance_;
++		} else {
++			/*
++			 * Negative derivative:
++			 * The variance starts to decrease which means the maximum
++			 * variance is found. Set focus step to previous good one
++			 * then return immediately.
++			 */
++			state.focus = bestFocus_;
++			return true;
++		}
++	}
++
++	previousVariance_ = currentVariance_;
++	LOG(Af, Debug) << " Previous step is "
++		       << bestFocus_
++		       << " Current step is "
++		       << focus_;
++	return false;
++}
++
++/**
++ * \brief Determine the frame to be ignored
++ * \return Return True if the frame should be ignored, false otherwise
++ */
++bool AfAlgorithm::afNeedIgnoreFrame()
++{
++	if (ignoreCounter_ == 0)
++		return false;
++	else
++		ignoreCounter_--;
++	return true;
++}
++
++/**
++ * \brief Reset frame ignore counter
++ */
++void AfAlgorithm::afIgnoreFrameReset()
++{
++	ignoreCounter_ = kIgnoreFrame;
++}
++
++/**
++ * \brief Determine out-of-focus situation
++ * \param[in] state The autofocus state
++ *
++ * Out-of-focus means that the variance change rate for a focused and a new
++ * variance is greater than a threshold.
++ *
++ * \return True if the variance threshold is crossed indicating lost focus,
++ * false otherwise
++ */
++bool AfAlgorithm::afIsOutOfFocus(af::ActiveState &state)
++{
++	const uint32_t diff_var = std::abs(currentVariance_ -
++					   state.maxVariance);
++	const double var_ratio = diff_var / state.maxVariance;
++
++	LOG(Af, Debug) << "Variance change rate: "
++		       << var_ratio
++		       << " Current VCM step: "
++		       << state.focus;
++
++	if (var_ratio > kMaxChange)
++		return true;
++	else
++		return false;
++}
++
++/**
++ * \brief Configure the algorithm and \a state
++ * \param[in] state The autofocus state
++ *
++ * The method just sets some initial variable values rather than performing real
++ * configuration but it is supposed to be called from IPA's `configure`.
++ */
++void AfAlgorithm::configure(af::ActiveState &state)
++{
++	/* Initial max focus step */
++	maxStep_ = kMaxFocusSteps;
++
++	/* Initial frame ignore counter */
++	afIgnoreFrameReset();
++
++	/* Initial focus value */
++	state.focus = 0;
++	/* Maximum variance of the AF statistics */
++	state.maxVariance = 0;
++	/* The stable AF value flag. if it is true, the AF should be in a stable state. */
++	state.stable = false;
++}
++
++/**
++ * \brief Determine the max contrast image and lens position
++ * \param[in] state The autofocus state
++ * \param[in] variance The variance of autofocus statistics
++ *
++ * Ideally, a clear image also has a relatively higher contrast. So, every
++ * image for each focus step should be tested to find an optimal focus step.
++ *
++ * The Hill Climbing Algorithm[1] is used to find the maximum variance of the AF
++ * statistics. The focus step is increased then the variance of the AF
++ * statistics are estimated. If it finds the negative derivative we have just
++ * passed the peak, and we infer that the best focus is found.
++ *
++ * [1] Hill Climbing Algorithm, https://en.wikipedia.org/wiki/Hill_climbing
++ */
++void AfAlgorithm::process(af::ActiveState &state, double variance)
++{
++	currentVariance_ = variance;
++
++	if (!state.stable) {
++		afCoarseScan(state);
++		afFineScan(state);
++	} else {
++		if (afIsOutOfFocus(state))
++			afReset(state);
++		else
++			afIgnoreFrameReset();
++	}
++}
++
++} /* namespace ipa */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/libipa/af.h b/src/ipa/libipa/af.h
+new file mode 100644
+index 000000000..c902b434c
+--- /dev/null
++++ b/src/ipa/libipa/af.h
+@@ -0,0 +1,69 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Copyright (C) 2021-2026 Red Hat
++ *
++ * Autofocus algorithm
++ */
++
++#pragma once
++
++#include <libcamera/base/log.h>
++
++#include <libcamera/control_ids.h>
++
++namespace libcamera {
++
++namespace ipa {
++
++LOG_DECLARE_CATEGORY(Af)
++
++namespace af {
++
++struct ActiveState {
++	uint32_t focus;
++	double maxVariance;
++	bool stable;
++};
++
++} /* namespace af */
++
++class AfAlgorithm
++{
++public:
++	AfAlgorithm();
++
++	void configure(af::ActiveState &state);
++	void process(af::ActiveState &state, double variance);
++	bool coarseCompleted() { return coarseCompleted_; }
++
++private:
++	void afCoarseScan(af::ActiveState &af);
++	void afFineScan(af::ActiveState &af);
++	bool afScan(af::ActiveState &af, int min_step);
++	void afReset(af::ActiveState &af);
++	bool afNeedIgnoreFrame();
++	void afIgnoreFrameReset();
++
++	bool afIsOutOfFocus(af::ActiveState &af);
++
++	/* VCM step configuration. It is the current setting of the VCM step. */
++	uint32_t focus_;
++	/* The best VCM step. It is a local optimum VCM step during scanning. */
++	uint32_t bestFocus_;
++	/* Current AF statistic variance. */
++	double currentVariance_;
++	/* The frames are ignore before starting measuring. */
++	uint32_t ignoreCounter_;
++	/* It is used to determine the derivative during scanning */
++	double previousVariance_;
++	/* The designated maximum range of focus scanning. */
++	uint32_t maxStep_;
++	/* If the coarse scan completes, it is set to true. */
++	bool coarseCompleted_;
++	/* If the fine scan completes, it is set to true. */
++	bool fineCompleted_;
++};
++
++} /* namespace ipa */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/libipa/meson.build b/src/ipa/libipa/meson.build
+index a38d5d528..b80c3b017 100644
+--- a/src/ipa/libipa/meson.build
++++ b/src/ipa/libipa/meson.build
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: CC0-1.0
+ 
+ libipa_headers = files([
++    'af.h',
+     'agc.h',
+     'agc_mean_luminance.h',
+     'agc_msv.h',
+@@ -30,6 +31,7 @@ libipa_headers = files([
+ ])
+ 
+ libipa_sources = files([
++    'af.cpp',
+     'agc.cpp',
+     'agc_mean_luminance.cpp',
+     'agc_msv.cpp',
+
+From patchwork Wed Dec  9 09:17:43 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29199
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id 5448DC3259
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:18:21 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id 632C36AB0B;
+	Wed,  9 Dec 2026 10:18:19 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="CgzIc/7N"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.129.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id 9C52A6AAB6
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:18:16 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796807896;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=XN9V97KmHUO/OwLqfsBCCQZj4ZrVS2Hsdrq1z90iaDQ=;
+	b=CgzIc/7NrwTh6qtCfe3mXNe8vgwkvhZzlwUhQN/xpDhQWhh9fWrhDKSAvRk3tV0ZjV9lS6
+	0LMXFBSL3O8Mw9Z9beq4kVZranAAYIye7HvfNtwB2GBPJBAzR5diCxnZWGYHhpd+R2uhAg
+	f2xr+QdqruSEdM9+q4HgA202jYQh7pc=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-06.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-35-165-154-97.us-west-2.compute.amazonaws.com [35.165.154.97])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-25-xdsMLw28M1OD7DlU1EkrsA-1;
+	Wed, 9 Dec 2026 09:18:13 +0000
+X-MC-Unique: xdsMLw28M1OD7DlU1EkrsA-1
+X-Mimecast-MFC-AGG-ID: xdsMLw28M1OD7DlU1EkrsA_1796807892
+Received: from mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	[10.30.177.12])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-06.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id 60ED5180067E; Wed,  9 Dec 2026 09:18:11 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id C3BF819560A6; Wed,  9 Dec 2026 09:18:09 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 03/17] ipa: libipa: Add af::prepareControls()
+Date: Wed,  9 Dec 2026 10:17:43 +0100
+Message-ID: <20261209091757.21557-4-mzamazal@redhat.com>
+In-Reply-To: <20261209091757.21557-1-mzamazal@redhat.com>
+References: <20261209091757.21557-1-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.0 on 10.30.177.12
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: opKZXXCLcMlmAQUT28pTK_PECfD719CSHsQCyjNt0G4_1796807892
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+Similarly to what other algorithms do, let's add a control
+initialisation function to the libipa autofocus algorithm and use it in
+ipu3 IPA.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ src/ipa/ipu3/ipu3.cpp | 3 +--
+ src/ipa/libipa/af.h   | 7 +++++++
+ 2 files changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/src/ipa/ipu3/ipu3.cpp b/src/ipa/ipu3/ipu3.cpp
+index e4333539a..605a57eea 100644
+--- a/src/ipa/ipu3/ipu3.cpp
++++ b/src/ipa/ipu3/ipu3.cpp
+@@ -554,8 +554,7 @@ void IPAIPU3::setControls(unsigned int frame)
+ 	agc::prepareControls(ctrls, context_.camHelper.get(), frameContext.agc);
+ 
+ 	ControlList lensCtrls(lensCtrls_);
+-	lensCtrls.set(V4L2_CID_FOCUS_ABSOLUTE,
+-		      static_cast<int32_t>(context_.activeState.af.focus));
++	af::prepareControls(lensCtrls, context_.activeState.af.focus);
+ 
+ 	setSensorControls.emit(frame, ctrls, lensCtrls);
+ }
+diff --git a/src/ipa/libipa/af.h b/src/ipa/libipa/af.h
+index c902b434c..de9f7e0ba 100644
+--- a/src/ipa/libipa/af.h
++++ b/src/ipa/libipa/af.h
+@@ -7,6 +7,8 @@
+ 
+ #pragma once
+ 
++#include <linux/v4l2-controls.h>
++
+ #include <libcamera/base/log.h>
+ 
+ #include <libcamera/control_ids.h>
+@@ -25,6 +27,11 @@ struct ActiveState {
+ 	bool stable;
+ };
+ 
++inline void prepareControls(ControlList &controls, int32_t focus)
++{
++	controls.set(V4L2_CID_FOCUS_ABSOLUTE, focus);
++}
++
+ } /* namespace af */
+ 
+ class AfAlgorithm
+
+From patchwork Wed Dec  9 09:17:44 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29201
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id EFD75C3259
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:18:24 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id 60FFF6AB3D;
+	Wed,  9 Dec 2026 10:18:24 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="MOiirwSh"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.129.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id 676E96AB17
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:18:20 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796807900;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=CnZ9nLs7HSTUQOQbH6OpA94OG3IJfJcqNyBU+6o8wwc=;
+	b=MOiirwSh6EJn+5FQziOlG/ptMHQX6JcqEi3hj2kyIPMedgfoWPBn+9+6QnwjcDBIJqVaS6
+	QiHgt7c2Ze+Q9VdPNaH7eEC46/agkOxsZmf1AF67kuvXZ4BzS0s0s0ppree8u4KAeGQUCS
+	RCZJlOI47wpq+BGQH2k9szn9eM02IDo=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-01.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-54-186-198-63.us-west-2.compute.amazonaws.com [54.186.198.63])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-103-rqt_zrGbMTCdFsIYOBhw3A-1;
+	Wed, 9 Dec 2026 09:18:15 +0000
+X-MC-Unique: rqt_zrGbMTCdFsIYOBhw3A-1
+X-Mimecast-MFC-AGG-ID: rqt_zrGbMTCdFsIYOBhw3A_1796807893
+Received: from mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	[10.30.177.12])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-01.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id 8E9601936163; Wed,  9 Dec 2026 09:18:13 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id F04C619560A7; Wed,  9 Dec 2026 09:18:11 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 04/17] libcamera: software_isp: Add variance to stats
+Date: Wed,  9 Dec 2026 10:17:44 +0100
+Message-ID: <20261209091757.21557-5-mzamazal@redhat.com>
+In-Reply-To: <20261209091757.21557-1-mzamazal@redhat.com>
+References: <20261209091757.21557-1-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.0 on 10.30.177.12
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: q9Tuyivu-IRanhpS4mIVCntUjrdAUn99OsL2OYtMOAM_1796807893
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+The libipa Af algorithm requests variance value as its input.  Let's add
+the corresponding member to SwIspStats and initialise it.
+
+This commit is preparatory and doesn't implement computation of the
+variance nor introduces other changes to the stats like when to update
+them for autofocus.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ include/libcamera/internal/software_isp/swisp_stats.h | 8 +++++++-
+ src/libcamera/software_isp/swstats_cpu.cpp            | 3 +++
+ 2 files changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/include/libcamera/internal/software_isp/swisp_stats.h b/include/libcamera/internal/software_isp/swisp_stats.h
+index 65d826f6c..a0f6f4a79 100644
+--- a/include/libcamera/internal/software_isp/swisp_stats.h
++++ b/include/libcamera/internal/software_isp/swisp_stats.h
+@@ -17,7 +17,7 @@ namespace libcamera {
+ /**
+  * \brief Statistics for the Software ISP
+  *
+- * The software ISP computes two types of statistics:
++ * The software ISP computes the following types of statistics:
+  *
+  * - The accumulator counts the number of non-saturated pixels and sums their
+  *   R, G and B channels individually. Pixels that have any saturated channel
+@@ -27,6 +27,8 @@ namespace libcamera {
+  * - The histogram groups pixels in bins based on their luminance and counts
+  *   the number of pixels in each bin. Saturated pixels are included.
+  *
++ * - The variance value for autofocus.
++ *
+  * The value types are large enough to not overflow. Should they still overflow
+  * for some reason, no check is performed and they wrap around.
+  */
+@@ -56,6 +58,10 @@ struct SwIspStats {
+ 	 * \brief A histogram of luminance values of all the sampled pixels
+ 	 */
+ 	Histogram yHistogram;
++	/**
++	 * \brief A variance value for the autofocus algorithm
++	 */
++	double variance;
+ };
+ 
+ } /* namespace libcamera */
+diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
+index 0aa5597a9..ed1aa83e4 100644
+--- a/src/libcamera/software_isp/swstats_cpu.cpp
++++ b/src/libcamera/software_isp/swstats_cpu.cpp
+@@ -407,6 +407,7 @@ void SwStatsCpu::startFrame(uint32_t frame)
+ 	for (auto &s : stats_) {
+ 		s.sum_ = RGB<uint64_t>({ 0, 0, 0 });
+ 		s.numPixels_ = 0;
++		s.variance = 0.0;
+ 		s.yHistogram.fill(0);
+ 	}
+ }
+@@ -425,10 +426,12 @@ void SwStatsCpu::finishFrame(uint32_t frame, uint32_t bufferId)
+ 	if (valid) {
+ 		sharedStats_->sum_ = RGB<uint64_t>({ 0, 0, 0 });
+ 		sharedStats_->numPixels_ = 0;
++		sharedStats_->variance = 0.0;
+ 		sharedStats_->yHistogram.fill(0);
+ 		for (const auto &s : stats_) {
+ 			sharedStats_->sum_ += s.sum_;
+ 			sharedStats_->numPixels_ += s.numPixels_;
++			sharedStats_->variance += s.variance;
+ 			for (unsigned int j = 0; j < SwIspStats::kYHistogramSize; j++)
+ 				sharedStats_->yHistogram[j] += s.yHistogram[j];
+ 		}
+
+From patchwork Wed Dec  9 09:17:45 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 8bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29200
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id C5649C3259
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:18:23 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id 796426AB26;
+	Wed,  9 Dec 2026 10:18:23 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="X3Vk5W3V"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.129.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id B4FF06AB2C
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:18:19 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796807899;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=wSG2bZCCuqPAsjX21RfT7YHgwLxiru6tHtBEyMb4BNs=;
+	b=X3Vk5W3VkXQgT57+93Yx2zDRMmkifJemsY8w4lVsmaZzcdNPV5l6dXxRKcdddnftbiSVT5
+	qtQ0CkbjeCAkHIz6oORT1srope/6ecZ3/cvUkJZFlwQ8HYI9XVL8u/2ZGb2CPpzyppksLf
+	AtgX40qp6I/Vw6hfBO0/Teasp7DJKO8=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-01.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-54-186-198-63.us-west-2.compute.amazonaws.com [54.186.198.63])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-131-UYsaxUegPf28ZPUGrCBNbA-1;
+	Wed, 9 Dec 2026 09:18:17 +0000
+X-MC-Unique: UYsaxUegPf28ZPUGrCBNbA-1
+X-Mimecast-MFC-AGG-ID: UYsaxUegPf28ZPUGrCBNbA_1796807896
+Received: from mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	[10.30.177.12])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-01.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id 8D392193616F; Wed,  9 Dec 2026 09:18:15 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id E833D19560A7; Wed,  9 Dec 2026 09:18:13 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 05/17] ipa: softisp: Remove unused imports from
+	ipa_context.h
+Date: Wed,  9 Dec 2026 10:17:45 +0100
+Message-ID: <20261209091757.21557-6-mzamazal@redhat.com>
+In-Reply-To: <20261209091757.21557-1-mzamazal@redhat.com>
+References: <20261209091757.21557-1-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.0 on 10.30.177.12
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: UjFey60IRfhkSuVhIHm53u3l6Uq28EAM7C_KWGxBieA_1796807896
+X-Mimecast-Originator: redhat.com
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+Reviewed-by: Kieran Bingham <kieran.bingham@ideasonboard.com>
+Reviewed-by: Barnabás Pőcze <barnabas.pocze@ideasonboard.com>
+---
+ src/ipa/softisp/ipa_context.h | 2 --
+ 1 file changed, 2 deletions(-)
+
+diff --git a/src/ipa/softisp/ipa_context.h b/src/ipa/softisp/ipa_context.h
+index 62d1ae84b..ccb3d7244 100644
+--- a/src/ipa/softisp/ipa_context.h
++++ b/src/ipa/softisp/ipa_context.h
+@@ -7,7 +7,6 @@
+ 
+ #pragma once
+ 
+-#include <array>
+ #include <memory>
+ #include <optional>
+ #include <stdint.h>
+@@ -15,7 +14,6 @@
+ #include <libcamera/controls.h>
+ 
+ #include "libcamera/internal/matrix.h"
+-#include "libcamera/internal/vector.h"
+ 
+ #include <libipa/agc.h>
+ #include <libipa/awb.h>
+
+From patchwork Wed Dec  9 09:17:46 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29202
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id B27A5C3259
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:18:26 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id 71C6A6AB2E;
+	Wed,  9 Dec 2026 10:18:26 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="FI9J3FmO"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.129.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id 578C56AAD3
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:18:23 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796807903;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=+duszOYZ6h1uosir/kboDnD2BHHT0koJg0fte349sgs=;
+	b=FI9J3FmOHJI03CQaJ9xsWqyvTWDQ/ec77+C6r3Kzo8xRMdUtiJsXmsnTa3kA6hDeGLzsZ+
+	QligQ2+gB1TnglrIjb6MV8IT/O8KRPD565YYsANExmGNSKmQBbmjgxo1If/CUAsrSCTdr0
+	kcIjWuWkwVA6sEISjB4eyaNrK6+3wM8=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-06.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-35-165-154-97.us-west-2.compute.amazonaws.com [35.165.154.97])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-339-l-q7qrcuMae7QUhNigsKqA-1;
+	Wed, 9 Dec 2026 09:18:19 +0000
+X-MC-Unique: l-q7qrcuMae7QUhNigsKqA-1
+X-Mimecast-MFC-AGG-ID: l-q7qrcuMae7QUhNigsKqA_1796807897
+Received: from mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	[10.30.177.12])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-06.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id D042E1800611; Wed,  9 Dec 2026 09:18:17 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id E707019560A3; Wed,  9 Dec 2026 09:18:15 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 06/17] ipa: softisp: Add Af algorithm
+Date: Wed,  9 Dec 2026 10:17:46 +0100
+Message-ID: <20261209091757.21557-7-mzamazal@redhat.com>
+In-Reply-To: <20261209091757.21557-1-mzamazal@redhat.com>
+References: <20261209091757.21557-1-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.0 on 10.30.177.12
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: DRsxciCEQ8gR_ZQ40x0abLlRhKr1XZjr9XgFxEFsyqM_1796807897
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+Let's add Af algorithm, which is mostly a proxy to the libipa Af.
+
+The only special feature is setting afEnabled flag to prevent attempting
+lens movements when the algorithm is not enabled.
+
+The algorithm is not enabled yet because there are no autofocus stats
+computed.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ src/ipa/softisp/algorithms/af.cpp      | 56 ++++++++++++++++++++++++++
+ src/ipa/softisp/algorithms/af.h        | 39 ++++++++++++++++++
+ src/ipa/softisp/algorithms/meson.build |  1 +
+ src/ipa/softisp/data/uncalibrated.yaml |  1 +
+ src/ipa/softisp/ipa_context.h          |  3 ++
+ 5 files changed, 100 insertions(+)
+ create mode 100644 src/ipa/softisp/algorithms/af.cpp
+ create mode 100644 src/ipa/softisp/algorithms/af.h
+
+diff --git a/src/ipa/softisp/algorithms/af.cpp b/src/ipa/softisp/algorithms/af.cpp
+new file mode 100644
+index 000000000..154fec03e
+--- /dev/null
++++ b/src/ipa/softisp/algorithms/af.cpp
+@@ -0,0 +1,56 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Copyright (C) 2026 Red Hat Inc.
++ *
++ * Autofocus
++ */
++
++#include "af.h"
++
++#include <libcamera/base/log.h>
++
++#include <libcamera/control_ids.h>
++
++#include "libcamera/internal/software_isp/swisp_stats.h"
++
++namespace libcamera {
++
++namespace ipa::softisp::algorithms {
++
++LOG_DEFINE_CATEGORY(IPASoftIspAf)
++
++int Af::init(IPAContext &context, [[maybe_unused]] const ValueNode &tuningData)
++{
++	/* Informs that lens controls can get focus data */
++	context.afEnabled = true;
++
++	return 0;
++}
++
++int Af::configure(IPAContext &context,
++		  [[maybe_unused]] const IPAConfigInfo &configInfo)
++{
++	afAlgo_.configure(context.activeState.af);
++
++	return 0;
++}
++
++void Af::process(IPAContext &context,
++		 [[maybe_unused]] const uint32_t frame,
++		 [[maybe_unused]] IPAFrameContext &frameContext,
++		 const SwIspStats *stats,
++		 [[maybe_unused]] ControlList &metadata)
++{
++	if (!stats->valid)
++		return;
++
++	const double variance = stats->variance;
++	LOG(IPASoftIspAf, Debug) << "Focus stats: " << variance;
++	afAlgo_.process(context.activeState.af, variance);
++}
++
++REGISTER_IPA_ALGORITHM(Af, "Af")
++
++} /* namespace ipa::softisp::algorithms */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/softisp/algorithms/af.h b/src/ipa/softisp/algorithms/af.h
+new file mode 100644
+index 000000000..881cb4475
+--- /dev/null
++++ b/src/ipa/softisp/algorithms/af.h
+@@ -0,0 +1,39 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Copyright (C) 2026 Red Hat Inc.
++ *
++ * Autofocus
++ */
++
++#pragma once
++
++#include "libipa/af.h"
++
++#include "algorithm.h"
++#include "ipa_context.h"
++
++namespace libcamera {
++
++namespace ipa::softisp::algorithms {
++
++class Af : public Algorithm
++{
++public:
++	Af() = default;
++	~Af() = default;
++
++	int init(IPAContext &context, const ValueNode &tuningData) override;
++	int configure(IPAContext &context,
++		      const IPAConfigInfo &configInfo) override;
++	void process(IPAContext &context, const uint32_t frame,
++		     IPAFrameContext &frameContext,
++		     const SwIspStats *stats,
++		     ControlList &metadata) override;
++
++private:
++	AfAlgorithm afAlgo_;
++};
++
++} /* namespace ipa::softisp::algorithms */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/softisp/algorithms/meson.build b/src/ipa/softisp/algorithms/meson.build
+index d98f4b1f4..7d1077117 100644
+--- a/src/ipa/softisp/algorithms/meson.build
++++ b/src/ipa/softisp/algorithms/meson.build
+@@ -2,6 +2,7 @@
+ 
+ softisp_ipa_algorithms = files([
+     'adjust.cpp',
++    'af.cpp',
+     'awb.cpp',
+     'agc.cpp',
+     'blc.cpp',
+diff --git a/src/ipa/softisp/data/uncalibrated.yaml b/src/ipa/softisp/data/uncalibrated.yaml
+index fc90ca526..53d3792a2 100644
+--- a/src/ipa/softisp/data/uncalibrated.yaml
++++ b/src/ipa/softisp/data/uncalibrated.yaml
+@@ -4,6 +4,7 @@
+ version: 1
+ algorithms:
+   - BlackLevel:
++  # - Af:
+   - Awb:
+   # Color correction matrices can be defined here. The CCM algorithm
+   # has a significant performance impact, and should only be enabled
+diff --git a/src/ipa/softisp/ipa_context.h b/src/ipa/softisp/ipa_context.h
+index ccb3d7244..e602de31f 100644
+--- a/src/ipa/softisp/ipa_context.h
++++ b/src/ipa/softisp/ipa_context.h
+@@ -20,6 +20,7 @@
+ #include <libipa/camera_sensor_helper.h>
+ #include <libipa/ccm.h>
+ #include <libipa/fc_queue.h>
++#include "libipa/af.h"
+ #include "libipa/lsc.h"
+ 
+ #include "core_ipa_interface.h"
+@@ -39,6 +40,7 @@ struct IPAActiveState {
+ 	ipa::awb::ActiveState awb;
+ 	ipa::ccm::ActiveState ccm;
+ 	ipa::agc::ActiveState agc;
++	ipa::af::ActiveState af;
+ 
+ 	struct {
+ 		uint8_t level;
+@@ -88,6 +90,7 @@ struct IPAContext {
+ 	FCQueue<IPAFrameContext> frameContexts;
+ 	ControlInfoMap::Map ctrlMap;
+ 	bool ccmEnabled = false;
++	bool afEnabled = false;
+ 	bool lscEnabled = false;
+ };
+ 
+
+From patchwork Wed Dec  9 09:17:47 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29203
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id DB0FDC3304
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:18:27 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id 4B3366AB47;
+	Wed,  9 Dec 2026 10:18:27 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="dw22DdmO"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.133.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id 1EBC36AB3C
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:18:24 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796807904;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=n+f7UzKI7UusM5CfdTYfW1QynUCvW+e/VjWDMdlF8D4=;
+	b=dw22DdmOpgFXY8C0Ot59a8Ro8JfqHu8rwd7OmT9tGfp9NSfRIY/w3rX0Cl68Vi5Oky3Lda
+	e+HosxJAa4DFGh3svbZspJAVkcyebOr4k4F65i+YiImJL9Ut/xUE+brggTrUWJjlrBVI6h
+	jDZbDwx5LEHTJq1bru7hIHDiZyWhWRc=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-03.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-54-186-198-63.us-west-2.compute.amazonaws.com [54.186.198.63])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-320-Y-a0TxZaM7KP__7mVg7Y9g-1;
+	Wed, 9 Dec 2026 09:18:21 +0000
+X-MC-Unique: Y-a0TxZaM7KP__7mVg7Y9g-1
+X-Mimecast-MFC-AGG-ID: Y-a0TxZaM7KP__7mVg7Y9g_1796807899
+Received: from mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	[10.30.177.12])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id C540019100D1; Wed,  9 Dec 2026 09:18:19 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id 369BC19560A3; Wed,  9 Dec 2026 09:18:18 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 07/17] libcamera: software_isp: Add autofocus controls
+Date: Wed,  9 Dec 2026 10:17:47 +0100
+Message-ID: <20261209091757.21557-8-mzamazal@redhat.com>
+In-Reply-To: <20261209091757.21557-1-mzamazal@redhat.com>
+References: <20261209091757.21557-1-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.0 on 10.30.177.12
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: YfOXOnvj-Fi5Tw-XbJ6AiFKTkIhHCYMIVfuR17xXW_E_1796807899
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+In order to support focusing operations, lens controls are set up and
+passed around, similarly to the sensor controls.
+
+Currently, the only control used, and only if the sensor supports
+autofocus, is V4L2_CID_FOCUS_ABSOLUTE.  Instead of serializing the whole
+lens ControList in setSensorControls, we could pass around just the
+value.  But using the ControlList is more consistent with what we do
+with the sensor controls and what is done in ipu3 pipeline.
+Additionally, it's ready for possibly amending the controls in future;
+we might end up having to determine between V4L2_CID_FOCUS_ABSOLUTE or
+V4L2_CID_FOCUS_RELATIVE, or V4L2_CID_FOCUS_AUTO settings.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ .../libcamera/internal/software_isp/software_isp.h  |  4 ++--
+ include/libcamera/ipa/softisp.mojom                 |  3 ++-
+ src/ipa/softisp/ipa_context.h                       |  1 +
+ src/ipa/softisp/softisp.cpp                         |  7 ++++++-
+ src/libcamera/pipeline/simple/simple.cpp            | 13 +++++++++++--
+ src/libcamera/software_isp/software_isp.cpp         |  4 ++--
+ 6 files changed, 24 insertions(+), 8 deletions(-)
+
+diff --git a/include/libcamera/internal/software_isp/software_isp.h b/include/libcamera/internal/software_isp/software_isp.h
+index b64910637..be90a229a 100644
+--- a/include/libcamera/internal/software_isp/software_isp.h
++++ b/include/libcamera/internal/software_isp/software_isp.h
+@@ -87,11 +87,11 @@ public:
+ 	Signal<FrameBuffer *> outputBufferReady;
+ 	Signal<uint32_t, uint32_t> ispStatsReady;
+ 	Signal<uint32_t, const ControlList &> metadataReady;
+-	Signal<const ControlList &> setSensorControls;
++	Signal<const ControlList &, const ControlList &> setSensorControls;
+ 
+ private:
+ 	void saveIspParams(uint32_t frame);
+-	void setSensorCtrls(const ControlList &sensorControls);
++	void setSensorCtrls(const ControlList &sensorControls, const ControlList &lensControls);
+ 	void statsReady(uint32_t frame, uint32_t bufferId);
+ 	void inputReady(FrameBuffer *input);
+ 	void outputReady(FrameBuffer *output);
+diff --git a/include/libcamera/ipa/softisp.mojom b/include/libcamera/ipa/softisp.mojom
+index e42742ed7..833f4440b 100644
+--- a/include/libcamera/ipa/softisp.mojom
++++ b/include/libcamera/ipa/softisp.mojom
+@@ -10,6 +10,7 @@ import "include/libcamera/ipa/core.mojom";
+ 
+ struct IPAConfigInfo {
+ 	libcamera.ControlInfoMap sensorControls;
++	libcamera.ControlInfoMap lensControls;
+ };
+ 
+ interface IPASoftIspInterface {
+@@ -34,7 +35,7 @@ interface IPASoftIspInterface {
+ };
+ 
+ interface IPASoftIspEventInterface {
+-	setSensorControls(libcamera.ControlList sensorControls);
++	setSensorControls(libcamera.ControlList sensorControls, libcamera.ControlList lensControls);
+ 	paramsComputed(uint32 frame);
+ 	metadataReady(uint32 frame, libcamera.ControlList metadata);
+ };
+diff --git a/src/ipa/softisp/ipa_context.h b/src/ipa/softisp/ipa_context.h
+index e602de31f..308a7a6f1 100644
+--- a/src/ipa/softisp/ipa_context.h
++++ b/src/ipa/softisp/ipa_context.h
+@@ -84,6 +84,7 @@ struct IPAContext {
+ 
+ 	IPACameraSensorInfo sensorInfo;
+ 	ControlInfoMap sensorControls;
++	ControlInfoMap lensControls;
+ 	std::unique_ptr<CameraSensorHelper> camHelper;
+ 	IPASessionConfiguration configuration;
+ 	IPAActiveState activeState;
+diff --git a/src/ipa/softisp/softisp.cpp b/src/ipa/softisp/softisp.cpp
+index e35f07737..50e39c63e 100644
+--- a/src/ipa/softisp/softisp.cpp
++++ b/src/ipa/softisp/softisp.cpp
+@@ -27,6 +27,7 @@
+ #include "libcamera/internal/yaml_parser.h"
+ 
+ #include "algorithms/adjust.h"
++#include "libipa/af.h"
+ #include "libipa/agc.h"
+ #include "libipa/camera_sensor_helper.h"
+ 
+@@ -192,6 +193,7 @@ int IPASoftIsp::init(const IPASettings &settings,
+ int IPASoftIsp::configure(const IPAConfigInfo &configInfo, ControlInfoMap *ipaControls)
+ {
+ 	context_.sensorControls = configInfo.sensorControls;
++	context_.lensControls = configInfo.lensControls;
+ 
+ 	/* Clear the IPA context before the streaming session. */
+ 	context_.configuration = {};
+@@ -255,8 +257,11 @@ void IPASoftIsp::processStats(const uint32_t frame,
+ 
+ 	ControlList ctrls(context_.sensorControls);
+ 	agc::prepareControls(ctrls, context_.camHelper.get(),
+ 			     frameContext.agc.exposure, frameContext.agc.gain);
+-	setSensorControls.emit(ctrls);
++	ControlList lensCtrls(context_.lensControls);
++	if (context_.afEnabled)
++		af::prepareControls(lensCtrls, context_.activeState.af.focus);
++	setSensorControls.emit(ctrls, lensCtrls);
+ }
+ 
+ std::string IPASoftIsp::logPrefix() const
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index 2f7f4c893..8f419de89 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -34,6 +34,7 @@
+ #include <libcamera/stream.h>
+ 
+ #include "libcamera/internal/camera.h"
++#include "libcamera/internal/camera_lens.h"
+ #include "libcamera/internal/camera_manager.h"
+ #include "libcamera/internal/camera_sensor.h"
+ #include "libcamera/internal/camera_sensor_properties.h"
+@@ -374,7 +375,7 @@ private:
+ 
+ 	void ispStatsReady(uint32_t frame, uint32_t bufferId);
+ 	void metadataReady(uint32_t frame, const ControlList &metadata);
+-	void setSensorControls(const ControlList &sensorControls);
++	void setSensorControls(const ControlList &sensorControls, const ControlList &lensControls);
+ };
+ 
+ class SimpleCameraConfiguration : public CameraConfiguration
+@@ -1047,7 +1048,7 @@ void SimpleCameraData::metadataReady(uint32_t frame, const ControlList &metadata
+ 	tryCompleteRequest(info->request);
+ }
+ 
+-void SimpleCameraData::setSensorControls(const ControlList &sensorControls)
++void SimpleCameraData::setSensorControls(const ControlList &sensorControls, const ControlList &lensControls)
+ {
+ 	delayedCtrls_->push(sensorControls);
+ 	/*
+@@ -1061,6 +1062,12 @@ void SimpleCameraData::setSensorControls(const ControlList &sensorControls)
+ 	if (!frameStartEmitter_) {
+ 		ControlList ctrls(sensorControls);
+ 		sensor_->setControls(&ctrls);
++
++		CameraLens *lens = sensor_->focusLens();
++		if (lens && lensControls.contains(V4L2_CID_FOCUS_ABSOLUTE)) {
++			ControlValue const &focusValue = lensControls.get(V4L2_CID_FOCUS_ABSOLUTE);
++			lens->setFocusPosition(focusValue.get<int32_t>());
++		}
+ 	}
+ }
+ 
+@@ -1653,6 +1660,8 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
+ 	} else {
+ 		ipa::softisp::IPAConfigInfo configInfo;
+ 		configInfo.sensorControls = data->sensor_->controls();
++		if (data->sensor_->focusLens())
++			configInfo.lensControls = data->sensor_->focusLens()->controls();
+ 		return data->swIsp_->configure(inputCfg, outputCfgs, configInfo, &data->controlInfo_);
+ 	}
+ }
+diff --git a/src/libcamera/software_isp/software_isp.cpp b/src/libcamera/software_isp/software_isp.cpp
+index 627625b4f..53ae3d76f 100644
+--- a/src/libcamera/software_isp/software_isp.cpp
++++ b/src/libcamera/software_isp/software_isp.cpp
+@@ -443,9 +443,9 @@ void SoftwareIsp::saveIspParams([[maybe_unused]] uint32_t frame)
+ 	debayerParams_ = *sharedParams_;
+ }
+ 
+-void SoftwareIsp::setSensorCtrls(const ControlList &sensorControls)
++void SoftwareIsp::setSensorCtrls(const ControlList &sensorControls, const ControlList &lensControls)
+ {
+-	setSensorControls.emit(sensorControls);
++	setSensorControls.emit(sensorControls, lensControls);
+ }
+ 
+ void SoftwareIsp::statsReady(uint32_t frame, uint32_t bufferId)
+
+From patchwork Wed Dec  9 09:17:48 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29204
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id B73A0C3259
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:18:30 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id 6941D6AB25;
+	Wed,  9 Dec 2026 10:18:30 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="Ouxle9F+"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.129.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id 7F22B6AB2F
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:18:26 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796807906;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=8yf9RyxL/eGRvWf3oqPtkwtwef0ceWMrHtdcmXgDqnI=;
+	b=Ouxle9F+7KLTZtDAJgCbyu1sAqkav/EH2mx7zYR1wLUdFrbZIE61zPRylE9elofw/2ZhsC
+	GvQtXwlbmCBNF/1aFqNT6rZKL59P78DYcmnU6ZxNapKR+E7/4PIpk7nYzsKHT5721mydB4
+	9zWSVCvF46HuBTpezakff/BjQDNmqDI=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-03.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-54-186-198-63.us-west-2.compute.amazonaws.com [54.186.198.63])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-435-3IRhyjM5N5uQUtaLHUzZ9g-1;
+	Wed, 9 Dec 2026 09:18:23 +0000
+X-MC-Unique: 3IRhyjM5N5uQUtaLHUzZ9g-1
+X-Mimecast-MFC-AGG-ID: 3IRhyjM5N5uQUtaLHUzZ9g_1796807902
+Received: from mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	[10.30.177.12])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id D439A19100DD; Wed,  9 Dec 2026 09:18:21 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id 2BD5C19560A3; Wed,  9 Dec 2026 09:18:19 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 08/17] ipa: libipa: Use autofocus limits if available
+Date: Wed,  9 Dec 2026 10:17:48 +0100
+Message-ID: <20261209091757.21557-9-mzamazal@redhat.com>
+In-Reply-To: <20261209091757.21557-1-mzamazal@redhat.com>
+References: <20261209091757.21557-1-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.0 on 10.30.177.12
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: NRUyg_VIK0rUnOymyNoKg0bapR8zdpzhtV5c71j1vBM_1796807902
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+Let's try to set the maximum and the initial focusing positions rather
+than using hard-wired values.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ src/ipa/ipu3/algorithms/af.cpp    |  2 +-
+ src/ipa/libipa/af.cpp             | 26 +++++++++++++++++++++-----
+ src/ipa/libipa/af.h               |  5 ++++-
+ src/ipa/softisp/algorithms/af.cpp |  5 ++---
+ 4 files changed, 28 insertions(+), 10 deletions(-)
+
+diff --git a/src/ipa/ipu3/algorithms/af.cpp b/src/ipa/ipu3/algorithms/af.cpp
+index bb412e165..f79ef4b99 100644
+--- a/src/ipa/ipu3/algorithms/af.cpp
++++ b/src/ipa/ipu3/algorithms/af.cpp
+@@ -141,7 +141,7 @@ int Af::configure(IPAContext &context, const IPAConfigInfo &configInfo)
+ 	grid.y_start = utils::alignDown(start.y, 2);
+ 	grid.y_start |= IPU3_UAPI_GRID_Y_START_EN;
+ 
+-	afAlgo_.configure(context.activeState.af);
++	afAlgo_.configure(context.activeState.af, configInfo.lensControls);
+ 
+ 	return 0;
+ }
+diff --git a/src/ipa/libipa/af.cpp b/src/ipa/libipa/af.cpp
+index 492d65d1e..fc71bcd7b 100644
+--- a/src/ipa/libipa/af.cpp
++++ b/src/ipa/libipa/af.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include "af.h"
+ 
++#include <linux/v4l2-controls.h>
++
+ namespace libcamera {
+ 
+ namespace ipa {
+@@ -40,8 +42,7 @@ namespace af {
+  */
+ 
+ /**
+- * Maximum focus steps of the VCM control
+- * \todo should be obtained from the VCM driver
++ * Default maximum focus steps of the VCM control
+  */
+ static constexpr uint32_t kMaxFocusSteps = 1023;
+ 
+@@ -135,7 +136,7 @@ void AfAlgorithm::afReset(af::ActiveState &state)
+ 	previousVariance_ = 0.0;
+ 	coarseCompleted_ = false;
+ 	fineCompleted_ = false;
+-	maxStep_ = kMaxFocusSteps;
++	maxStep_ = initMaxStep_;
+ }
+ 
+ /**
+@@ -244,14 +245,15 @@ bool AfAlgorithm::afIsOutOfFocus(af::ActiveState &state)
+ /**
+  * \brief Configure the algorithm and \a state
+  * \param[in] state The autofocus state
++ * \param[in] lensControls The lens controls
+  *
+  * The method just sets some initial variable values rather than performing real
+  * configuration but it is supposed to be called from IPA's `configure`.
+  */
+-void AfAlgorithm::configure(af::ActiveState &state)
++void AfAlgorithm::configure(af::ActiveState &state, const ControlInfoMap &lensControls)
+ {
+ 	/* Initial max focus step */
+-	maxStep_ = kMaxFocusSteps;
++	initMaxStep_ = kMaxFocusSteps;
+ 
+ 	/* Initial frame ignore counter */
+ 	afIgnoreFrameReset();
+@@ -262,6 +264,20 @@ void AfAlgorithm::configure(af::ActiveState &state)
+ 	state.maxVariance = 0;
+ 	/* The stable AF value flag. if it is true, the AF should be in a stable state. */
+ 	state.stable = false;
++
++	const auto it = lensControls.find(V4L2_CID_FOCUS_ABSOLUTE);
++	if (it != lensControls.end()) {
++		const ControlInfo &focusInfo = it->second;
++		if (!focusInfo.max().isNone())
++			initMaxStep_ = static_cast<uint32_t>(focusInfo.max().get<int32_t>());
++		if (!focusInfo.def().isNone())
++			state.focus = static_cast<uint32_t>(focusInfo.def().get<int32_t>());
++	}
++
++	maxStep_ = initMaxStep_;
++
++	LOG(Af, Debug) << "Configured focus parameters: max=" << initMaxStep_
++		       << " focus=" << state.focus;
+ }
+ 
+ /**
+diff --git a/src/ipa/libipa/af.h b/src/ipa/libipa/af.h
+index de9f7e0ba..464fc0f7f 100644
+--- a/src/ipa/libipa/af.h
++++ b/src/ipa/libipa/af.h
+@@ -12,6 +12,7 @@
+ #include <libcamera/base/log.h>
+ 
+ #include <libcamera/control_ids.h>
++#include <libcamera/controls.h>
+ 
+ namespace libcamera {
+ 
+@@ -39,7 +40,7 @@ class AfAlgorithm
+ public:
+ 	AfAlgorithm();
+ 
+-	void configure(af::ActiveState &state);
++	void configure(af::ActiveState &state, const ControlInfoMap &lensControls);
+ 	void process(af::ActiveState &state, double variance);
+ 	bool coarseCompleted() { return coarseCompleted_; }
+ 
+@@ -65,6 +66,8 @@ private:
+ 	double previousVariance_;
+ 	/* The designated maximum range of focus scanning. */
+ 	uint32_t maxStep_;
++	/* Initial value of maxStep_ */
++	uint32_t initMaxStep_;
+ 	/* If the coarse scan completes, it is set to true. */
+ 	bool coarseCompleted_;
+ 	/* If the fine scan completes, it is set to true. */
+diff --git a/src/ipa/softisp/algorithms/af.cpp b/src/ipa/softisp/algorithms/af.cpp
+index 154fec03e..8d14e3142 100644
+--- a/src/ipa/softisp/algorithms/af.cpp
++++ b/src/ipa/softisp/algorithms/af.cpp
+@@ -27,10 +27,9 @@ int Af::init(IPAContext &context, [[maybe_unused]] const ValueNode &tuningData)
+ 	return 0;
+ }
+ 
+-int Af::configure(IPAContext &context,
+-		  [[maybe_unused]] const IPAConfigInfo &configInfo)
++int Af::configure(IPAContext &context, const IPAConfigInfo &configInfo)
+ {
+-	afAlgo_.configure(context.activeState.af);
++	afAlgo_.configure(context.activeState.af, configInfo.lensControls);
+ 
+ 	return 0;
+ }
+
+From patchwork Wed Dec  9 09:17:49 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29205
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id 6A17EC3259
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:18:33 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id 1361F6AB40;
+	Wed,  9 Dec 2026 10:18:33 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="ijJqLe6y"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.133.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id 26CB76AB1B
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:18:31 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796807911;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=fYlQqUqLhop6OqaOzwh2Auy9h+HQLx0Y5EYj68bOJuc=;
+	b=ijJqLe6y5MlQyRx9lGB3Ntu9V1TWQJwUQE8jex6acgz68sJ5DcGUqvlrEp3RfwUgLh4/dv
+	C8dJIM1VMUti8I24VyMtgpijYN7Y/qMmohRwNG+NkJvrzwFeDLn4iDNbiGm5Pv8XQjYL9s
+	O9s+xOscjqG+x7LEdr2iEo4FF8KhNXk=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-01.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-54-186-198-63.us-west-2.compute.amazonaws.com [54.186.198.63])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-572-IsAxky78PNWnqOOpfurL7Q-1;
+	Wed, 9 Dec 2026 09:18:24 +0000
+X-MC-Unique: IsAxky78PNWnqOOpfurL7Q-1
+X-Mimecast-MFC-AGG-ID: IsAxky78PNWnqOOpfurL7Q_1796807903
+Received: from mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	[10.30.177.12])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-01.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id B12911936132; Wed,  9 Dec 2026 09:18:23 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id 2091919560A7; Wed,  9 Dec 2026 09:18:21 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 09/17] libcamera: software_isp: Implement autofocus stats
+Date: Wed,  9 Dec 2026 10:17:49 +0100
+Message-ID: <20261209091757.21557-10-mzamazal@redhat.com>
+In-Reply-To: <20261209091757.21557-1-mzamazal@redhat.com>
+References: <20261209091757.21557-1-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.0 on 10.30.177.12
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: b3g2ebJMhLoTGhljTd6Gyk4BfJ-Ocb2tgDaoZ0QnnDc_1796807903
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+This commit implements primitive, but fast, computation of variance for
+the libipa autofocus algorithm.  It's based on the Sobel filter,
+implementing only its horizontal part, for speed.  For each line pixel
+P(x, y) a cache value C is computed as
+
+  C(P(0, 0)) = P(-1, 0) - P(1, 0)
+
+and the pixel variance V is computed as
+
+  V(P(0, 0)) = (C(P(0, -1)) + 2 * C(P(0, 0)) + C(P(0, 1))) ^ 2
+
+Or actually in this implementation, for its simplicity,
+
+  V(P(0, 0)) = (C(P(0, 0)) + 2 * C(P(0, 1)) + C(P(0, 2))) ^ 2
+
+which doesn't matter much, except that the stats for the last two
+columns use out-of-window values.  Rather than introducing checking for
+out-of-window values or accepting wrong values there, we simply copy
+each pixel value to two following slots.  Then the pixel value
+difference at the end of the window line is zero, without contributing
+to the variance.
+
+The variance is not normalized, which means the sums are quite large.
+It doesn't matter because only relative, not absolute, differences are
+used in the autofocus algorithm.  It may still be a good idea to
+normalise the final variance value for convenience.
+
+No changes are applied to the stats processing frequency.  A possible
+improvement could be to measure time since the last autofocus change and
+to compute the autofocus stats possibly more frequently than every 4th
+frame, if the motor is likely to have done its job during the given time
+span.
+
+Exposure changes are not taken into account.  This is to be addressed
+later.
+
+Note that due to how the statistics are processed, we process only every
+other pixel, which reduces the autofocus stats accuracy.  But it also
+keeps processing packed encodings easier.
+
+More sophisticated methods are expected to be implemented once we can
+compute stats on a GPU.  For now, this method seems to produce
+reasonable results for common cases, without a significant performance
+impact.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ .../internal/software_isp/swstats_cpu.h       |  3 ++
+ src/libcamera/software_isp/swstats_cpu.cpp    | 48 +++++++++++++------
+ 2 files changed, 36 insertions(+), 15 deletions(-)
+
+diff --git a/include/libcamera/internal/software_isp/swstats_cpu.h b/include/libcamera/internal/software_isp/swstats_cpu.h
+index 615049084..c569a6f01 100644
+--- a/include/libcamera/internal/software_isp/swstats_cpu.h
++++ b/include/libcamera/internal/software_isp/swstats_cpu.h
+@@ -125,6 +125,9 @@ private:
+ 	std::vector<SwIspStats> stats_;
+ 	SharedMemObject<SwIspStats> sharedStats_;
+ 	Benchmark bench_;
++
++	static constexpr unsigned int kAfCacheSize = 4;
++	int *afCacheLines_[kAfCacheSize];
+ };
+ 
+ } /* namespace libcamera */
+diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
+index ed1aa83e4..521cf406a 100644
+--- a/src/libcamera/software_isp/swstats_cpu.cpp
++++ b/src/libcamera/software_isp/swstats_cpu.cpp
+@@ -11,6 +11,8 @@
+ 
+ #include "libcamera/internal/software_isp/swstats_cpu.h"
+ 
++#include <vector>
++
+ #include <libcamera/base/log.h>
+ 
+ #include <libcamera/stream.h>
+@@ -181,27 +183,34 @@ static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
+ 
+ #define SWSTATS_START_LINE_STATS(pixel_t) \
+ 	pixel_t r, g, g2, b;              \
+-	uint64_t yVal;                    \
++	uint64_t yVal, var;               \
++	unsigned int n = 0;               \
+                                           \
+ 	uint64_t sumR = 0;                \
+ 	uint64_t sumG = 0;                \
+ 	uint64_t sumB = 0;                \
+ 	uint64_t nSamples = 0;
+ 
+-#define SWSTATS_ACCUMULATE_LINE_STATS(div)      \
+-	if (r < kSaturationThreshold * (div) && \
+-	    g < kSaturationThreshold * (div) && \
+-	    b < kSaturationThreshold * (div)) { \
+-		sumR += r;                      \
+-		sumG += g;                      \
+-		sumB += b;                      \
+-		nSamples++;                     \
+-	}                                       \
+-                                                \
+-	yVal = r * kRedYMul;                    \
+-	yVal += g * kGreenYMul;                 \
+-	yVal += b * kBlueYMul;                  \
+-	stats.yHistogram[yVal * SwIspStats::kYHistogramSize / (256 * 256 * (div))]++;
++#define SWSTATS_ACCUMULATE_LINE_STATS(div)                                              \
++	if (r < kSaturationThreshold * (div) &&                                         \
++	    g < kSaturationThreshold * (div) &&                                         \
++	    b < kSaturationThreshold * (div)) {                                         \
++		sumR += r;                                                              \
++		sumG += g;                                                              \
++		sumB += b;                                                              \
++		nSamples++;                                                             \
++	}                                                                               \
++                                                                                        \
++	yVal = r * kRedYMul;                                                            \
++	yVal += g * kGreenYMul;                                                         \
++	yVal += b * kBlueYMul;                                                          \
++	yVal = yVal * SwIspStats::kYHistogramSize / (256 * 256 * (div));                \
++	stats.yHistogram[yVal]++;                                                       \
++	afCacheLines_[2][n] = afCacheLines_[2][n] - afCacheLines_[2][n + 2];            \
++	afCacheLines_[3][n] = afCacheLines_[3][n + 1] = afCacheLines_[3][n + 2] = yVal; \
++	var = afCacheLines_[0][n] + afCacheLines_[1][n] * 2 + afCacheLines_[2][n];      \
++	stats.variance += var * var;                                                    \
++	n++;
+ 
+ #define SWSTATS_FINISH_LINE_STATS() \
+ 	stats.sum_.r() += sumR;     \
+@@ -597,6 +606,10 @@ void SwStatsCpu::processBayerFrame2(MappedFrameBuffer &in)
+ {
+ 	const uint8_t *src = in.planes()[0].data();
+ 	const uint8_t *linePointers[3];
++	const unsigned afLineLen = window_.width / 2 + 2;
++	std::vector<int> afLines(kAfCacheSize * afLineLen, 0);
++	for (unsigned int i = 0; i < kAfCacheSize; i++)
++		afCacheLines_[i] = afLines.data() + i * afLineLen;
+ 
+ 	/* Adjust src for starting at window_.y */
+ 	src += window_.y * stride_;
+@@ -612,6 +625,11 @@ void SwStatsCpu::processBayerFrame2(MappedFrameBuffer &in)
+ 		linePointers[2] = src + stride_;
+ 		(this->*stats0_)(linePointers, stats_[0]);
+ 		src += stride_ * 2;
++
++		auto afLine0 = afCacheLines_[0];
++		for (unsigned int i = 0; i < 3; i++)
++			afCacheLines_[i] = afCacheLines_[i + 1];
++		afCacheLines_[3] = afLine0;
+ 	}
+ }
+ 
+
+From patchwork Wed Dec  9 09:17:50 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29206
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id 23616C3304
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:18:35 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id C50E86AB55;
+	Wed,  9 Dec 2026 10:18:34 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="C957QP5H"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.129.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id EE0636AB1B
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:18:31 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796807912;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=5wgnHFVU1BlpT65g1LKln0Zp2cjep5uCMM8q49Srb+A=;
+	b=C957QP5HevB4AdzNyG0sqI+48uOeaf97Fvp3Ojq412SX2l13a0Cykklm2PQtMqFUgunIRK
+	jBF0AGVsgfNfvYcEh6V8wxyOZsOuhZ87kSmixNV0ij0tpgK4RlN2ykS3aHtA+G4yc0Uujc
+	zJ4PQfSXCuPca573HzZ2oIFP6xXfWZc=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-03.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-54-186-198-63.us-west-2.compute.amazonaws.com [54.186.198.63])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-529-PrGKZyybMmqaG3OM0Apu4w-1;
+	Wed, 9 Dec 2026 09:18:26 +0000
+X-MC-Unique: PrGKZyybMmqaG3OM0Apu4w-1
+X-Mimecast-MFC-AGG-ID: PrGKZyybMmqaG3OM0Apu4w_1796807905
+Received: from mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com
+	[10.30.177.12])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id A9979190AC81; Wed,  9 Dec 2026 09:18:25 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id 1677E19560A6; Wed,  9 Dec 2026 09:18:23 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 10/17] ipa: libipa: Add AfAlgorithmBase
+Date: Wed,  9 Dec 2026 10:17:50 +0100
+Message-ID: <20261209091757.21557-11-mzamazal@redhat.com>
+In-Reply-To: <20261209091757.21557-1-mzamazal@redhat.com>
+References: <20261209091757.21557-1-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.0 on 10.30.177.12
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: 4LBKJriK4zfQWX2VwkjtxGDElhOS0EMa7N79Hg81O-M_1796807905
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+Before making adjustments to the autofocus algorithm, let's create
+AfAlgorithmBase to serve as a base class for multiple different
+autofocus algorithm.  This partially mimicks what other algorithms do,
+although perhaps for different reasons.
+
+For now, let's keep everything in the base class.  Stuff will be moved
+to subclasses as needed.
+
+This commit itself is not very meaningful, but it prepares for changes
+in the autofocus algorithm.  We will need to preserve the current
+algorithm to avoid surprises for its users.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ src/ipa/libipa/af.cpp | 71 +++++++++++++++++++++++++++++++++++--------
+ src/ipa/libipa/af.h   | 21 +++++--------
+ 2 files changed, 66 insertions(+), 26 deletions(-)
+
+diff --git a/src/ipa/libipa/af.cpp b/src/ipa/libipa/af.cpp
+index fc71bcd7b..d6456f85a 100644
+--- a/src/ipa/libipa/af.cpp
++++ b/src/ipa/libipa/af.cpp
+@@ -34,11 +34,11 @@ namespace af {
+ } /* namespace af */
+ 
+ /**
+- * \class AfAlgorithm
++ * \class AfAlgorithmBase
+  * \brief Implementation of a common autofocus algorithm
+  *
+  * The algorithm is provided with a single variance value in
+- * \a AfAlgorithm::process and adjusts \a ActiveState::focus accordingly.
++ * \a AfAlgorithmBase::process and adjusts \a ActiveState::focus accordingly.
+  */
+ 
+ /**
+@@ -59,14 +59,14 @@ static constexpr uint32_t kIgnoreFrame = 10;
+ /* Fine scan range 0 < kFineRange < 1 */
+ static constexpr double kFineRange = 0.05;
+ 
+-AfAlgorithm::AfAlgorithm()
++AfAlgorithmBase::AfAlgorithmBase()
+ 	: focus_(0), bestFocus_(0), currentVariance_(0.0), previousVariance_(0.0),
+ 	  coarseCompleted_(false), fineCompleted_(false)
+ {
+ }
+ 
+ /**
+- * \fn AfAlgorithm::coarseCompleted()
++ * \fn AfAlgorithmBase::coarseCompleted()
+  * \brief Return whether the coarse autofocus scan is completed
+  */
+ 
+@@ -77,7 +77,7 @@ AfAlgorithm::AfAlgorithm()
+  * Find a near focused image using a coarse step. The step is determined by
+  * kCoarseSearchStep.
+  */
+-void AfAlgorithm::afCoarseScan(af::ActiveState &state)
++void AfAlgorithmBase::afCoarseScan(af::ActiveState &state)
+ {
+ 	if (coarseCompleted_)
+ 		return;
+@@ -103,7 +103,7 @@ void AfAlgorithm::afCoarseScan(af::ActiveState &state)
+  *
+  * Find an optimum lens position with moving 1 step for each search.
+  */
+-void AfAlgorithm::afFineScan(af::ActiveState &state)
++void AfAlgorithmBase::afFineScan(af::ActiveState &state)
+ {
+ 	if (!coarseCompleted_)
+ 		return;
+@@ -123,7 +123,7 @@ void AfAlgorithm::afFineScan(af::ActiveState &state)
+  *
+  * Reset all the parameters to start over the AF process.
+  */
+-void AfAlgorithm::afReset(af::ActiveState &state)
++void AfAlgorithmBase::afReset(af::ActiveState &state)
+ {
+ 	if (afNeedIgnoreFrame())
+ 		return;
+@@ -150,7 +150,7 @@ void AfAlgorithm::afReset(af::ActiveState &state)
+  *
+  * \return True, if it finds a AF value
+  */
+-bool AfAlgorithm::afScan(af::ActiveState &state, int min_step)
++bool AfAlgorithmBase::afScan(af::ActiveState &state, int min_step)
+ {
+ 	if (focus_ > maxStep_) {
+ 		/* If reach the max step, move lens to the position. */
+@@ -198,7 +198,7 @@ bool AfAlgorithm::afScan(af::ActiveState &state, int min_step)
+  * \brief Determine the frame to be ignored
+  * \return Return True if the frame should be ignored, false otherwise
+  */
+-bool AfAlgorithm::afNeedIgnoreFrame()
++bool AfAlgorithmBase::afNeedIgnoreFrame()
+ {
+ 	if (ignoreCounter_ == 0)
+ 		return false;
+@@ -210,7 +210,7 @@ bool AfAlgorithm::afNeedIgnoreFrame()
+ /**
+  * \brief Reset frame ignore counter
+  */
+-void AfAlgorithm::afIgnoreFrameReset()
++void AfAlgorithmBase::afIgnoreFrameReset()
+ {
+ 	ignoreCounter_ = kIgnoreFrame;
+ }
+@@ -225,7 +225,7 @@ void AfAlgorithm::afIgnoreFrameReset()
+  * \return True if the variance threshold is crossed indicating lost focus,
+  * false otherwise
+  */
+-bool AfAlgorithm::afIsOutOfFocus(af::ActiveState &state)
++bool AfAlgorithmBase::afIsOutOfFocus(af::ActiveState &state)
+ {
+ 	const uint32_t diff_var = std::abs(currentVariance_ -
+ 					   state.maxVariance);
+@@ -250,7 +250,7 @@ bool AfAlgorithm::afIsOutOfFocus(af::ActiveState &state)
+  * The method just sets some initial variable values rather than performing real
+  * configuration but it is supposed to be called from IPA's `configure`.
+  */
+-void AfAlgorithm::configure(af::ActiveState &state, const ControlInfoMap &lensControls)
++void AfAlgorithmBase::configure(af::ActiveState &state, const ControlInfoMap &lensControls)
+ {
+ 	/* Initial max focus step */
+ 	initMaxStep_ = kMaxFocusSteps;
+@@ -295,7 +295,7 @@ void AfAlgorithm::configure(af::ActiveState &state, const ControlInfoMap &lensCo
+  *
+  * [1] Hill Climbing Algorithm, https://en.wikipedia.org/wiki/Hill_climbing
+  */
+-void AfAlgorithm::process(af::ActiveState &state, double variance)
++void AfAlgorithmBase::process(af::ActiveState &state, double variance)
+ {
+ 	currentVariance_ = variance;
+ 
+@@ -310,6 +310,51 @@ void AfAlgorithm::process(af::ActiveState &state, double variance)
+ 	}
+ }
+ 
++/**
++ * \var AfAlgorithmBase::focus_
++ * \brief VCM step configuration. It is the current setting of the VCM step
++ */
++
++/**
++ * \var AfAlgorithmBase::bestFocus_
++ * \brief The best VCM step. It is a local optimum VCM step during scanning
++ */
++
++/**
++ * \var AfAlgorithmBase::currentVariance_
++ * \brief Current AF statistic variance
++ */
++
++/**
++ * \var AfAlgorithmBase::ignoreCounter_
++ * \brief The frames are ignore before starting measuring
++ */
++
++/**
++ * \var AfAlgorithmBase::previousVariance_
++ * \brief It is used to determine the derivative during scanning
++ */
++
++/**
++ * \var AfAlgorithmBase::maxStep_
++ * \brief The designated maximum range of focus scanning
++ */
++
++/**
++ * \var AfAlgorithmBase::initMaxStep_
++ * \brief Initial value of maxStep_
++ */
++
++/**
++ * \var AfAlgorithmBase::coarseCompleted_
++ * \brief If the coarse scan completes, it is set to true
++ */
++
++/**
++ * \var AfAlgorithmBase::fineCompleted_
++ * \brief If the fine scan completes, it is set to true
++ */
++
+ } /* namespace ipa */
+ 
+ } /* namespace libcamera */
+diff --git a/src/ipa/libipa/af.h b/src/ipa/libipa/af.h
+index 464fc0f7f..440b22f31 100644
+--- a/src/ipa/libipa/af.h
++++ b/src/ipa/libipa/af.h
+@@ -35,16 +35,16 @@ inline void prepareControls(ControlList &controls, int32_t focus)
+ 
+ } /* namespace af */
+ 
+-class AfAlgorithm
++class AfAlgorithmBase
+ {
+ public:
+-	AfAlgorithm();
+-
+ 	void configure(af::ActiveState &state, const ControlInfoMap &lensControls);
+ 	void process(af::ActiveState &state, double variance);
+ 	bool coarseCompleted() { return coarseCompleted_; }
+ 
+-private:
++protected:
++	AfAlgorithmBase();
++
+ 	void afCoarseScan(af::ActiveState &af);
+ 	void afFineScan(af::ActiveState &af);
+ 	bool afScan(af::ActiveState &af, int min_step);
+@@ -54,26 +54,21 @@ private:
+ 
+ 	bool afIsOutOfFocus(af::ActiveState &af);
+ 
+-	/* VCM step configuration. It is the current setting of the VCM step. */
+ 	uint32_t focus_;
+-	/* The best VCM step. It is a local optimum VCM step during scanning. */
+ 	uint32_t bestFocus_;
+-	/* Current AF statistic variance. */
+ 	double currentVariance_;
+-	/* The frames are ignore before starting measuring. */
+ 	uint32_t ignoreCounter_;
+-	/* It is used to determine the derivative during scanning */
+ 	double previousVariance_;
+-	/* The designated maximum range of focus scanning. */
+ 	uint32_t maxStep_;
+-	/* Initial value of maxStep_ */
+ 	uint32_t initMaxStep_;
+-	/* If the coarse scan completes, it is set to true. */
+ 	bool coarseCompleted_;
+-	/* If the fine scan completes, it is set to true. */
+ 	bool fineCompleted_;
+ };
+ 
++class AfAlgorithm : public AfAlgorithmBase
++{
++};
++
+ } /* namespace ipa */
+ 
+ } /* namespace libcamera */
+
+From patchwork Wed Dec  9 09:22:05 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29207
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id 9CA6FBE080
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:22:50 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id DCAEB6AB11;
+	Wed,  9 Dec 2026 10:22:49 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="Jn2Xbc4Q"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.129.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id 633F56AAB6
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:22:48 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796808168;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding;
+	bh=OqJbCIjhmfSFMfpuYVg7mZt84gotKpl+WA0h81TBhFw=;
+	b=Jn2Xbc4QDrNTspJRmvlzHuOU5FNXlGOgfQtsiJeAfjT+DhuHIJGn4QRk9hXKBCqIcCsH79
+	xC6pYV8YHfpXvLpBmfONawP2uZDDdi3v9gnDB9BD9HQk66aM+pn+Lh2uLSayW7Kvr6aja+
+	rX1/bSV/LMYuP/7QmIGYo0dsB7Srhao=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-06.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-35-165-154-97.us-west-2.compute.amazonaws.com [35.165.154.97])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-297-4T6mPbhcPBewP7wTOytTmg-1;
+	Wed, 9 Dec 2026 09:22:45 +0000
+X-MC-Unique: 4T6mPbhcPBewP7wTOytTmg-1
+X-Mimecast-MFC-AGG-ID: 4T6mPbhcPBewP7wTOytTmg_1796808164
+Received: from mx-prod-int-06.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-06.mail-002.prod.us-west-2.aws.redhat.com
+	[10.30.177.93])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-06.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id 412DE18011FA; Wed,  9 Dec 2026 09:22:41 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-06.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id 35E4818005BE; Wed,  9 Dec 2026 09:22:38 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 11/17] ipa: libipa: Improve Af debug logging
+Date: Wed,  9 Dec 2026 10:22:05 +0100
+Message-ID: <20261209092211.22448-12-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.4.1 on 10.30.177.93
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: OqGd7gg7S8smzsJxmPVm3rkzCRiOYfxR_xDpI9JcgWo_1796808164
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+Let's add everything we need to understand what the autofocus algorithm
+is doing.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ src/ipa/libipa/af.cpp | 22 +++++++++++++++++++---
+ 1 file changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/src/ipa/libipa/af.cpp b/src/ipa/libipa/af.cpp
+index d6456f85a..12b18fe70 100644
+--- a/src/ipa/libipa/af.cpp
++++ b/src/ipa/libipa/af.cpp
+@@ -85,6 +85,8 @@ void AfAlgorithmBase::afCoarseScan(af::ActiveState &state)
+ 	if (afNeedIgnoreFrame())
+ 		return;
+ 
++	LOG(Af, Debug) << "Coarse scan";
++
+ 	if (afScan(state, kCoarseSearchStep)) {
+ 		coarseCompleted_ = true;
+ 		state.maxVariance = 0;
+@@ -94,6 +96,7 @@ void AfAlgorithmBase::afCoarseScan(af::ActiveState &state)
+ 		previousVariance_ = 0;
+ 		maxStep_ = std::clamp(focus_ + static_cast<uint32_t>((focus_ * kFineRange)),
+ 				      0U, kMaxFocusSteps);
++		LOG(Af, Debug) << "Setting fine focus range to: " << focus_ << ".." << maxStep_;
+ 	}
+ }
+ 
+@@ -111,6 +114,8 @@ void AfAlgorithmBase::afFineScan(af::ActiveState &state)
+ 	if (afNeedIgnoreFrame())
+ 		return;
+ 
++	LOG(Af, Debug) << "Fine scan";
++
+ 	if (afScan(state, kFineSearchStep)) {
+ 		state.stable = true;
+ 		fineCompleted_ = true;
+@@ -128,6 +133,8 @@ void AfAlgorithmBase::afReset(af::ActiveState &state)
+ 	if (afNeedIgnoreFrame())
+ 		return;
+ 
++	LOG(Af, Debug) << "Reset";
++
+ 	state.maxVariance = 0;
+ 	state.focus = 0;
+ 	focus_ = 0;
+@@ -152,7 +159,10 @@ void AfAlgorithmBase::afReset(af::ActiveState &state)
+  */
+ bool AfAlgorithmBase::afScan(af::ActiveState &state, int min_step)
+ {
++	LOG(Af, Debug) << "Scanning with variance " << currentVariance_ << " (max. " << state.maxVariance << ")";
++
+ 	if (focus_ > maxStep_) {
++		LOG(Af, Debug) << "Max. step reached: " << maxStep_;
+ 		/* If reach the max step, move lens to the position. */
+ 		state.focus = bestFocus_;
+ 		return true;
+@@ -174,6 +184,7 @@ bool AfAlgorithmBase::afScan(af::ActiveState &state, int min_step)
+ 			focus_ += min_step;
+ 			state.focus = focus_;
+ 			state.maxVariance = currentVariance_;
++			LOG(Af, Debug) << "Searching";
+ 		} else {
+ 			/*
+ 			 * Negative derivative:
+@@ -182,14 +193,15 @@ bool AfAlgorithmBase::afScan(af::ActiveState &state, int min_step)
+ 			 * then return immediately.
+ 			 */
+ 			state.focus = bestFocus_;
++			LOG(Af, Debug) << "Reverse direction, focus set to " << state.focus;
+ 			return true;
+ 		}
+ 	}
+ 
+ 	previousVariance_ = currentVariance_;
+-	LOG(Af, Debug) << " Previous step is "
++	LOG(Af, Debug) << " Best step is "
+ 		       << bestFocus_
+-		       << " Current step is "
++		       << " next step is "
+ 		       << focus_;
+ 	return false;
+ }
+@@ -212,6 +224,8 @@ bool AfAlgorithmBase::afNeedIgnoreFrame()
+  */
+ void AfAlgorithmBase::afIgnoreFrameReset()
+ {
++	LOG(Af, Debug) << "Ignore-counter reset";
++
+ 	ignoreCounter_ = kIgnoreFrame;
+ }
+ 
+@@ -234,7 +248,9 @@ bool AfAlgorithmBase::afIsOutOfFocus(af::ActiveState &state)
+ 	LOG(Af, Debug) << "Variance change rate: "
+ 		       << var_ratio
+ 		       << " Current VCM step: "
+-		       << state.focus;
++		       << state.focus
++		       << " Out of focus: "
++		       << (var_ratio > kMaxChange);
+ 
+ 	if (var_ratio > kMaxChange)
+ 		return true;
+
+From patchwork Wed Dec  9 09:22:43 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29208
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id E7A5ABE080
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:23:11 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id 89ED86AB2B;
+	Wed,  9 Dec 2026 10:23:11 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="WSTJrqws"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.133.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id 2834A6AAB6
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:23:10 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796808190;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding;
+	bh=TTSQ9igFLAgaG5kcLqvmdR6ub/VRrZ3U9KpPsLOGHdo=;
+	b=WSTJrqwsI9epnZDtl+OMSldMiLsiqBOHojrCI/Z2eEvP09sGMMUiN4Nzp5sPeAtUHk7EKr
+	EV8QhOft80X9pJrY8yLlaJ6puWyQmqdQipRAmrhXrAr5m2cFk8rYULE8hicOio4pZXRYoO
+	gjXacmvqLfEsTpU43iL8rp+2RzXRJgg=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-08.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-35-165-154-97.us-west-2.compute.amazonaws.com [35.165.154.97])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-86-sqlNmyy6MySZz46WmztZzQ-1;
+	Wed, 9 Dec 2026 09:23:07 +0000
+X-MC-Unique: sqlNmyy6MySZz46WmztZzQ-1
+X-Mimecast-MFC-AGG-ID: sqlNmyy6MySZz46WmztZzQ_1796808186
+Received: from mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com [10.30.177.4])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-08.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id 299641809C8B; Wed,  9 Dec 2026 09:23:06 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id 867753000B56; Wed,  9 Dec 2026 09:23:04 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 12/17] ipa: libipa: Split AfAlgorithmIpu3 from AfAlgorithm
+Date: Wed,  9 Dec 2026 10:22:43 +0100
+Message-ID: <20261209092248.22612-13-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.4.1 on 10.30.177.4
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: C2aQ2CMQzskYBsK_5i2IDrI_-cLvIQAZqrzrEu2Ltjs_1796808186
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+Let's preserve the current implementation of the autofocus, originally
+used in ipu3 IPA, and put it into AfAlgorithmIpu3 before making
+functional changes to AfAlgorithm class.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ src/ipa/ipu3/algorithms/af.h | 2 +-
+ src/ipa/libipa/af.cpp        | 5 +++++
+ src/ipa/libipa/af.h          | 4 ++++
+ 3 files changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/src/ipa/ipu3/algorithms/af.h b/src/ipa/ipu3/algorithms/af.h
+index fcf1c9cf6..c10a9b500 100644
+--- a/src/ipa/ipu3/algorithms/af.h
++++ b/src/ipa/ipu3/algorithms/af.h
+@@ -44,7 +44,7 @@ public:
+ private:
+ 	double afEstimateVariance(std::span<const y_table_item_t> y_items, bool isY1);
+ 
+-	AfAlgorithm afAlgo_;
++	AfAlgorithmIpu3 afAlgo_;
+ };
+ 
+ } /* namespace ipa::ipu3::algorithms */
+diff --git a/src/ipa/libipa/af.cpp b/src/ipa/libipa/af.cpp
+index 12b18fe70..33e748f75 100644
+--- a/src/ipa/libipa/af.cpp
++++ b/src/ipa/libipa/af.cpp
+@@ -371,6 +371,11 @@ void AfAlgorithmBase::process(af::ActiveState &state, double variance)
+  * \brief If the fine scan completes, it is set to true
+  */
+ 
++/**
++ * \class AfAlgorithmIpu3
++ * \brief The original autofocus logic implementation from ipu3 IPA
++ */
++
+ } /* namespace ipa */
+ 
+ } /* namespace libcamera */
+diff --git a/src/ipa/libipa/af.h b/src/ipa/libipa/af.h
+index 440b22f31..33f33918d 100644
+--- a/src/ipa/libipa/af.h
++++ b/src/ipa/libipa/af.h
+@@ -65,6 +65,10 @@ protected:
+ 	bool fineCompleted_;
+ };
+ 
++class AfAlgorithmIpu3 : public AfAlgorithmBase
++{
++};
++
+ class AfAlgorithm : public AfAlgorithmBase
+ {
+ };
+
+From patchwork Wed Dec  9 09:22:44 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29209
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id B2A8CBE080
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:23:18 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id 630776AB25;
+	Wed,  9 Dec 2026 10:23:18 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="a8Ros1uD"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.129.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id 2A1966AB0B
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:23:17 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796808197;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=ccrd6OWiWO2+pp1xQKAOyhczY6RVPOe+BVc2nUJy7Zg=;
+	b=a8Ros1uD87LI1JHAMcqmUEbrLKbY4MU0OF1Jv+oPbCGnzB/W6vQ+wYihOCQ1C4SBCsTqnf
+	cvLwaPBfFRw1iqJiGO1/VR/39KXAlsVF3zxh2bDTtNzM36vM1BVe+YVGvibKnPixkckcHG
+	8N4ql8uLoC5J62v7SYrtJ6NgW1nmd9o=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-03.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-54-186-198-63.us-west-2.compute.amazonaws.com [54.186.198.63])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-467-dEqfah3pOROEf_3FXJSpFg-1;
+	Wed, 9 Dec 2026 09:23:11 +0000
+X-MC-Unique: dEqfah3pOROEf_3FXJSpFg-1
+X-Mimecast-MFC-AGG-ID: dEqfah3pOROEf_3FXJSpFg_1796808190
+Received: from mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com [10.30.177.4])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id 01A9219100F1; Wed,  9 Dec 2026 09:23:10 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id ECBBC3000B56; Wed,  9 Dec 2026 09:23:07 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 13/17] ipa: libipa: Fix looking up maximum variance
+Date: Wed,  9 Dec 2026 10:22:44 +0100
+Message-ID: <20261209092248.22612-14-mzamazal@redhat.com>
+In-Reply-To: <20261209092248.22612-13-mzamazal@redhat.com>
+References: <20261209092248.22612-13-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.4.1 on 10.30.177.4
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: lGEWbTaBBaggNVqlyJ5kZWXJAltgkI6OQSK_pmJceMc_1796808190
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+The check for reaching maximum variance is not stopped immediately when
+there is variance value decline.  This is good, it avoids stopping the
+autofocus on small variations.
+
+But there is a bug: The new variance value and the current focus
+position are always set as the best once, even when the variance is
+lower than the previous variance.  This may easily lead to a scenario
+where variance declines slowly, the autofocus keeps scanning until
+reaching the maximum position and then takes it as the "best" focus
+found, although it is much worse than the actual maximum seen.
+
+Let's fixed by updating the maximum variance and the best focus position
+only if the current variance is actually higher than the maximum
+variance seen so far.
+
+The original afScan method definition is kept in
+AfAlgorithmIpu3::afScan, which preserves the unchanged original
+autofocus implementation.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ src/ipa/libipa/af.cpp | 55 +++++++++++++++++++++++++++++++++++++++++--
+ src/ipa/libipa/af.h   |  4 +++-
+ 2 files changed, 56 insertions(+), 3 deletions(-)
+
+diff --git a/src/ipa/libipa/af.cpp b/src/ipa/libipa/af.cpp
+index 33e748f75..69bfd2afe 100644
+--- a/src/ipa/libipa/af.cpp
++++ b/src/ipa/libipa/af.cpp
+@@ -180,10 +180,12 @@ bool AfAlgorithmBase::afScan(af::ActiveState &state, int min_step)
+ 			 * increased for the next comparison. Also, the max variance
+ 			 * and previous focus value are updated.
+ 			 */
+-			bestFocus_ = focus_;
++			if (currentVariance_ > state.maxVariance) {
++				bestFocus_ = focus_;
++				state.maxVariance = currentVariance_;
++			}
+ 			focus_ += min_step;
+ 			state.focus = focus_;
+-			state.maxVariance = currentVariance_;
+ 			LOG(Af, Debug) << "Searching";
+ 		} else {
+ 			/*
+@@ -376,6 +378,55 @@ void AfAlgorithmBase::process(af::ActiveState &state, double variance)
+  * \brief The original autofocus logic implementation from ipu3 IPA
+  */
+ 
++bool AfAlgorithmIpu3::afScan(af::ActiveState &state, int min_step)
++{
++	LOG(Af, Debug) << "Scanning with variance " << currentVariance_ << " (max. " << state.maxVariance << ")";
++
++	if (focus_ > maxStep_) {
++		LOG(Af, Debug) << "Max. step reached: " << maxStep_;
++		/* If reach the max step, move lens to the position. */
++		state.focus = bestFocus_;
++		return true;
++	} else {
++		/*
++		 * Find the maximum of the variance by estimating its
++		 * derivative. If the direction changes, it means we have
++		 * passed a maximum one step before.
++		 */
++		if ((currentVariance_ - state.maxVariance) >=
++		    -(state.maxVariance * 0.1)) {
++			/*
++			 * Positive and zero derivative:
++			 * The variance is still increasing. The focus could be
++			 * increased for the next comparison. Also, the max variance
++			 * and previous focus value are updated.
++			 */
++			bestFocus_ = focus_;
++			focus_ += min_step;
++			state.focus = focus_;
++			state.maxVariance = currentVariance_;
++			LOG(Af, Debug) << "Searching";
++		} else {
++			/*
++			 * Negative derivative:
++			 * The variance starts to decrease which means the maximum
++			 * variance is found. Set focus step to previous good one
++			 * then return immediately.
++			 */
++			state.focus = bestFocus_;
++			LOG(Af, Debug) << "Reverse direction, focus set to " << state.focus;
++			return true;
++		}
++	}
++
++	previousVariance_ = currentVariance_;
++	LOG(Af, Debug) << " Best step is "
++		       << bestFocus_
++		       << " next step is "
++		       << focus_;
++	return false;
++}
++
+ } /* namespace ipa */
+ 
+ } /* namespace libcamera */
+diff --git a/src/ipa/libipa/af.h b/src/ipa/libipa/af.h
+index 33f33918d..7c1bfdbda 100644
+--- a/src/ipa/libipa/af.h
++++ b/src/ipa/libipa/af.h
+@@ -44,10 +44,11 @@ public:
+ 
+ protected:
+ 	AfAlgorithmBase();
++	virtual ~AfAlgorithmBase() = default;
+ 
+ 	void afCoarseScan(af::ActiveState &af);
+ 	void afFineScan(af::ActiveState &af);
+-	bool afScan(af::ActiveState &af, int min_step);
++	virtual bool afScan(af::ActiveState &af, int min_step);
+ 	void afReset(af::ActiveState &af);
+ 	bool afNeedIgnoreFrame();
+ 	void afIgnoreFrameReset();
+@@ -67,6 +68,7 @@ protected:
+ 
+ class AfAlgorithmIpu3 : public AfAlgorithmBase
+ {
++	bool afScan(af::ActiveState &af, int min_step) override;
+ };
+ 
+ class AfAlgorithm : public AfAlgorithmBase
+
+From patchwork Wed Dec  9 09:22:45 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29210
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id 65C98BE080
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:23:21 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id 203886AB1B;
+	Wed,  9 Dec 2026 10:23:21 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="RgifiTHh"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.133.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id 20F326AB0B
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:23:18 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796808198;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=icZaAOTLhdNjKl5053crOXCLkHevvHdvNqsHqQ85tIw=;
+	b=RgifiTHhPeJ04OsK1nuTtZjQJ68r3nMfu/ReBuuS100zV0MwpEkwvY9WFuagfoRWsSSeod
+	1KVZZ6HswhmbodP7+XqRy/JBXcShD00pQ2ioMMK+0FXg9jd/VoB7Rtf6lIMZ80eRGi5FP3
+	hg0a04z4HUmI71EW+k1/bacOW+GuwnQ=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-03.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-54-186-198-63.us-west-2.compute.amazonaws.com [54.186.198.63])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-658-8iCG_vIiMM2oN2jb4umtDw-1;
+	Wed, 9 Dec 2026 09:23:14 +0000
+X-MC-Unique: 8iCG_vIiMM2oN2jb4umtDw-1
+X-Mimecast-MFC-AGG-ID: 8iCG_vIiMM2oN2jb4umtDw_1796808193
+Received: from mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com [10.30.177.4])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-03.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id 5849D192C5A5; Wed,  9 Dec 2026 09:23:13 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id BB9BC3000C16; Wed,  9 Dec 2026 09:23:11 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 14/17] ipa: libipa: Fix fine autofocus range
+Date: Wed,  9 Dec 2026 10:22:45 +0100
+Message-ID: <20261209092248.22612-15-mzamazal@redhat.com>
+In-Reply-To: <20261209092248.22612-13-mzamazal@redhat.com>
+References: <20261209092248.22612-13-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.4.1 on 10.30.177.4
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: C4VR6xBW1ALix7VZ_ex_1mITUnzB95OSCn-FNmMYCUQ_1796808193
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+When the autofocus scan finds the maximum variance, it stores the
+corresponding focus position to context.activeState.af.focus.  After a
+coarse autofocus scan, this value is then used to set the range for the
+fine autofocus scan.
+
+There is a bug there: focus_ is moved a bit backwards, which is in
+principle correct (but see below), by `1 - kFineRange'.  But the upper
+limit for the fine scan is set by multiplying the updated, rather than
+the original, focus_ value, by `1 + kFineRange'.  This means the
+resulting upper limit is
+
+  bestFocus * (1 - kFineRange ^ 2)
+
+and thus the bestFocus position can never be reached.  Depending on the
+actual best focus position, it can often result in an out-of-focus image
+because the actual best focus position cannot be reached.
+
+Let's fix that by using the best focus for determining both the lower
+and upper limits.
+
+Additionally, let's use a different fine focus range.  We know that, if
+the variance changes are smooth, the maximum is between the backward and
+the forward focus positions.  Rather than using kFineRange, which has
+nothing to do with the focusing steps, to multiply the focus positions,
+let's use half the focusing coarse step to subtract from and add to the
+best focus position.  This is not entirely correct, we should use the
+whole coarse step to cover the whole range, but it's likely to be enough
+most of the time and it helps not making the autofocus even slower.
+Future improvements (like comparing against the maximum variance value)
+are possible.
+
+The original afCoarseScan method definition is preserved in
+AfAlgorithmIpu3::afCoarseScan.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ src/ipa/libipa/af.cpp | 29 ++++++++++++++++++++++++++---
+ src/ipa/libipa/af.h   |  3 ++-
+ 2 files changed, 28 insertions(+), 4 deletions(-)
+
+diff --git a/src/ipa/libipa/af.cpp b/src/ipa/libipa/af.cpp
+index 69bfd2afe..1538a4252 100644
+--- a/src/ipa/libipa/af.cpp
++++ b/src/ipa/libipa/af.cpp
+@@ -90,11 +90,11 @@ void AfAlgorithmBase::afCoarseScan(af::ActiveState &state)
+ 	if (afScan(state, kCoarseSearchStep)) {
+ 		coarseCompleted_ = true;
+ 		state.maxVariance = 0;
+-		focus_ = state.focus -
+-			 (state.focus * kFineRange);
++		uint32_t bestFocus = state.focus;
++		focus_ = bestFocus - kCoarseSearchStep / 2;
+ 		state.focus = focus_;
+ 		previousVariance_ = 0;
+-		maxStep_ = std::clamp(focus_ + static_cast<uint32_t>((focus_ * kFineRange)),
++		maxStep_ = std::clamp(bestFocus + kCoarseSearchStep,
+ 				      0U, kMaxFocusSteps);
+ 		LOG(Af, Debug) << "Setting fine focus range to: " << focus_ << ".." << maxStep_;
+ 	}
+@@ -427,6 +427,29 @@ bool AfAlgorithmIpu3::afScan(af::ActiveState &state, int min_step)
+ 	return false;
+ }
+ 
++void AfAlgorithmIpu3::afCoarseScan(af::ActiveState &state)
++{
++	if (coarseCompleted_)
++		return;
++
++	if (afNeedIgnoreFrame())
++		return;
++
++	LOG(Af, Debug) << "Coarse scan";
++
++	if (afScan(state, kCoarseSearchStep)) {
++		coarseCompleted_ = true;
++		state.maxVariance = 0;
++		focus_ = state.focus -
++			 (state.focus * kFineRange);
++		state.focus = focus_;
++		previousVariance_ = 0;
++		maxStep_ = std::clamp(focus_ + static_cast<uint32_t>((focus_ * kFineRange)),
++				      0U, kMaxFocusSteps);
++		LOG(Af, Debug) << "Setting fine focus range to: " << focus_ << ".." << maxStep_;
++	}
++}
++
+ } /* namespace ipa */
+ 
+ } /* namespace libcamera */
+diff --git a/src/ipa/libipa/af.h b/src/ipa/libipa/af.h
+index 7c1bfdbda..d4c440b68 100644
+--- a/src/ipa/libipa/af.h
++++ b/src/ipa/libipa/af.h
+@@ -46,7 +46,7 @@ protected:
+ 	AfAlgorithmBase();
+ 	virtual ~AfAlgorithmBase() = default;
+ 
+-	void afCoarseScan(af::ActiveState &af);
++	virtual void afCoarseScan(af::ActiveState &af);
+ 	void afFineScan(af::ActiveState &af);
+ 	virtual bool afScan(af::ActiveState &af, int min_step);
+ 	void afReset(af::ActiveState &af);
+@@ -68,6 +68,7 @@ protected:
+ 
+ class AfAlgorithmIpu3 : public AfAlgorithmBase
+ {
++	void afCoarseScan(af::ActiveState &af) override;
+ 	bool afScan(af::ActiveState &af, int min_step) override;
+ };
+ 
+
+From patchwork Wed Dec  9 09:22:46 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29211
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id 20BE5BE080
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:23:26 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id BA3066AB4D;
+	Wed,  9 Dec 2026 10:23:25 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="SuVkq7G9"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.129.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id B13566AB0B
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:23:23 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796808203;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=K+dvGPAPypx5PwsV6SaK9chhZhHQBGjK8xYBl3msi3M=;
+	b=SuVkq7G9qQkWEqRE6QdMbnPQEFb6pOARlSdcNLDhWq6e/cPvRYdODwWWiG2EcPx2s32Iyj
+	P0pWOxUAnWxNjNpdTfN+tf9ZXo5xwWh7Jed703RfKYEMMwFeM/QDHzVLqYeaSq+GlkyxuF
+	v/+2mNVeiEO6faNw4pLJivXqW9V+Q8s=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-01.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-54-186-198-63.us-west-2.compute.amazonaws.com [54.186.198.63])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-517-H2ZQeXaZOYG-IiZxchz_2A-1;
+	Wed, 9 Dec 2026 09:23:18 +0000
+X-MC-Unique: H2ZQeXaZOYG-IiZxchz_2A-1
+X-Mimecast-MFC-AGG-ID: H2ZQeXaZOYG-IiZxchz_2A_1796808197
+Received: from mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com [10.30.177.4])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-01.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id B34911936173; Wed,  9 Dec 2026 09:23:17 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id 21D933000B56; Wed,  9 Dec 2026 09:23:15 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 15/17] ipa: libipa: Lower maximum in-focus variance change
+Date: Wed,  9 Dec 2026 10:22:46 +0100
+Message-ID: <20261209092248.22612-16-mzamazal@redhat.com>
+In-Reply-To: <20261209092248.22612-13-mzamazal@redhat.com>
+References: <20261209092248.22612-13-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.4.1 on 10.30.177.4
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: 8-WiRFEaBgimNmZP51mM7hzJsnpHW4d5npjsNHEZDlo_1796808197
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+The current kMaxChange value of 0.5 is too high for the software ISP
+autofocus variance, not starting refocus on quite big changes in the
+image.  Let's reduce it, while keeping the original value in
+AfAlgorithmIpu3.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ src/ipa/libipa/af.cpp | 24 +++++++++++++++++++-----
+ src/ipa/libipa/af.h   |  2 ++
+ 2 files changed, 21 insertions(+), 5 deletions(-)
+
+diff --git a/src/ipa/libipa/af.cpp b/src/ipa/libipa/af.cpp
+index 1538a4252..4cedd127e 100644
+--- a/src/ipa/libipa/af.cpp
++++ b/src/ipa/libipa/af.cpp
+@@ -50,9 +50,6 @@ static constexpr uint32_t kMaxFocusSteps = 1023;
+ static constexpr uint32_t kCoarseSearchStep = 30;
+ static constexpr uint32_t kFineSearchStep = 1;
+ 
+-/* Max ratio of variance change, 0.0 < kMaxChange < 1.0 */
+-static constexpr double kMaxChange = 0.5;
+-
+ /* The numbers of frame to be ignored, before performing focus scan. */
+ static constexpr uint32_t kIgnoreFrame = 10;
+ 
+@@ -231,6 +228,18 @@ void AfAlgorithmBase::afIgnoreFrameReset()
+ 	ignoreCounter_ = kIgnoreFrame;
+ }
+ 
++/**
++ * \brief Return maximum in-focus variance relative change
++ *
++ * \return The maximum ratio of current variance difference to the maximum
++ * variance that is considered small enough to not start refocusing; must be
++ * between 0.0 and 1.0
++ */
++double AfAlgorithmBase::afOutOfFocusTolerance() const
++{
++	return 0.25;
++}
++
+ /**
+  * \brief Determine out-of-focus situation
+  * \param[in] state The autofocus state
+@@ -252,9 +261,9 @@ bool AfAlgorithmBase::afIsOutOfFocus(af::ActiveState &state)
+ 		       << " Current VCM step: "
+ 		       << state.focus
+ 		       << " Out of focus: "
+-		       << (var_ratio > kMaxChange);
++		       << (var_ratio > afOutOfFocusTolerance());
+ 
+-	if (var_ratio > kMaxChange)
++	if (var_ratio > afOutOfFocusTolerance())
+ 		return true;
+ 	else
+ 		return false;
+@@ -450,6 +459,11 @@ void AfAlgorithmIpu3::afCoarseScan(af::ActiveState &state)
+ 	}
+ }
+ 
++double AfAlgorithmIpu3::afOutOfFocusTolerance() const
++{
++	return 0.5;
++}
++
+ } /* namespace ipa */
+ 
+ } /* namespace libcamera */
+diff --git a/src/ipa/libipa/af.h b/src/ipa/libipa/af.h
+index d4c440b68..e3f416846 100644
+--- a/src/ipa/libipa/af.h
++++ b/src/ipa/libipa/af.h
+@@ -53,6 +53,7 @@ protected:
+ 	bool afNeedIgnoreFrame();
+ 	void afIgnoreFrameReset();
+ 
++	virtual double afOutOfFocusTolerance() const;
+ 	bool afIsOutOfFocus(af::ActiveState &af);
+ 
+ 	uint32_t focus_;
+@@ -70,6 +71,7 @@ class AfAlgorithmIpu3 : public AfAlgorithmBase
+ {
+ 	void afCoarseScan(af::ActiveState &af) override;
+ 	bool afScan(af::ActiveState &af, int min_step) override;
++	double afOutOfFocusTolerance() const override;
+ };
+ 
+ class AfAlgorithm : public AfAlgorithmBase
+
+From patchwork Wed Dec  9 09:22:47 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29212
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id 7AB27BE080
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:23:27 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id AD26A6AB3D;
+	Wed,  9 Dec 2026 10:23:26 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="gxrmKRHJ"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.133.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id 007656AB0B
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:23:24 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796808205;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=JStRV9UDiChBq7/nDVkGBxAcnIlFuHnMkYgIp+1nN60=;
+	b=gxrmKRHJ7p6x/aO/D+K14kkTm4XmC/GXayVkQc7RT2sBPAxMo8o5zYZp8Nxpx0HgJF4W6J
+	1UkwMK35AgDNauEHS4XmXB2xzv1/kawc8BatT61b2owIZkQZFfDgd1j0sbWmXRkwXeuoyD
+	Y9qJUxtBS2OHbB+XMnNf4YRhNsb2yrM=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-01.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-54-186-198-63.us-west-2.compute.amazonaws.com [54.186.198.63])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-106-84EAKr34O82-JQ8dWyf2Bg-1;
+	Wed, 9 Dec 2026 09:23:21 +0000
+X-MC-Unique: 84EAKr34O82-JQ8dWyf2Bg-1
+X-Mimecast-MFC-AGG-ID: 84EAKr34O82-JQ8dWyf2Bg_1796808200
+Received: from mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com [10.30.177.4])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-01.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id A051F1936163; Wed,  9 Dec 2026 09:23:20 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id 0E5233000B56; Wed,  9 Dec 2026 09:23:18 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 16/17] ipa: libipa: Implement focus modes
+Date: Wed,  9 Dec 2026 10:22:47 +0100
+Message-ID: <20261209092248.22612-17-mzamazal@redhat.com>
+In-Reply-To: <20261209092248.22612-13-mzamazal@redhat.com>
+References: <20261209092248.22612-13-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.4.1 on 10.30.177.4
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: tK9gKy2rkPgEZhLD9QDsq4VQU7roBGqnindXoaWaNus_1796808200
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+Add basic support for focus controls from applications, most notably
+manual focus and one-time focus.  This is implemented mostly in
+AfAlgorithmBase::queueRequest, since the controls are provided in
+Algorithm::queueRequest.
+
+The softisp Af algorithm is updated accordingly.
+
+The ipu3 Af algorithm remains mostly unchanged, it can work unchanged
+without calling the newly introduced queueRequest.  Except that
+autofocus is disabled when there is no control to position the lens,
+which is a desirable change.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ src/ipa/ipu3/algorithms/af.cpp    |   2 +-
+ src/ipa/libipa/af.cpp             | 142 +++++++++++++++++++++++++++++-
+ src/ipa/libipa/af.h               |  19 +++-
+ src/ipa/softisp/algorithms/af.cpp |  12 ++-
+ src/ipa/softisp/algorithms/af.h   |   4 +
+ src/ipa/softisp/softisp.cpp       |   2 +-
+ 6 files changed, 171 insertions(+), 10 deletions(-)
+
+diff --git a/src/ipa/ipu3/algorithms/af.cpp b/src/ipa/ipu3/algorithms/af.cpp
+index f79ef4b99..d37a6e6d7 100644
+--- a/src/ipa/ipu3/algorithms/af.cpp
++++ b/src/ipa/ipu3/algorithms/af.cpp
+@@ -141,7 +141,7 @@ int Af::configure(IPAContext &context, const IPAConfigInfo &configInfo)
+ 	grid.y_start = utils::alignDown(start.y, 2);
+ 	grid.y_start |= IPU3_UAPI_GRID_Y_START_EN;
+ 
+-	afAlgo_.configure(context.activeState.af, configInfo.lensControls);
++	afAlgo_.configure(context.activeState.af, context.ctrlMap, configInfo.lensControls);
+ 
+ 	return 0;
+ }
+diff --git a/src/ipa/libipa/af.cpp b/src/ipa/libipa/af.cpp
+index 4cedd127e..722d17221 100644
+--- a/src/ipa/libipa/af.cpp
++++ b/src/ipa/libipa/af.cpp
+@@ -8,6 +8,7 @@
+ #include "af.h"
+ 
+ #include <linux/v4l2-controls.h>
++#include "control_ids.h"
+ 
+ namespace libcamera {
+ 
+@@ -17,6 +18,23 @@ LOG_DEFINE_CATEGORY(Af)
+ 
+ namespace af {
+ 
++/**
++ * \enum AfMode
++ * \brief Autofocus modes
++ *
++ * \var AfMode::None
++ * \brief Focus control is not available
++ *
++ * \var AfMode::Manual
++ * \brief Manual focus only
++ *
++ * \var AfMode::Once
++ * \brief One-time autofocus, switches to \a AfMode::Manual once focus is obtained
++ *
++ * \var AfMode::Auto
++ * \brief Continuous autofocus
++ */
++
+ /**
+  * \struct ActiveState
+  * \brief Autofocus algorithm state
+@@ -29,6 +47,12 @@ namespace af {
+  *
+  * \var ActiveState::stable
+  * \brief Flag determining whether focus is in a stable state
++ *
++ * \var ActiveState::mode
++ * \brief Current autofocus mode
++ *
++ * \var ActiveState::controls
++ * \brief The last seen (or default) values of the autofocus mode controls
+  */
+ 
+ } /* namespace af */
+@@ -116,18 +140,22 @@ void AfAlgorithmBase::afFineScan(af::ActiveState &state)
+ 	if (afScan(state, kFineSearchStep)) {
+ 		state.stable = true;
+ 		fineCompleted_ = true;
++		if (state.mode == af::AfMode::Once)
++			state.mode = af::AfMode::Manual;
+ 	}
+ }
+ 
+ /**
+  * \brief AF reset
+  * \param[in] state The autofocus state
++ * \param[in] force If true, reset unconditionally
+  *
+- * Reset all the parameters to start over the AF process.
++ * Reset all the parameters to start over the AF process if the camera was
++ * out-of-focus for some time.
+  */
+-void AfAlgorithmBase::afReset(af::ActiveState &state)
++void AfAlgorithmBase::afReset(af::ActiveState &state, bool force)
+ {
+-	if (afNeedIgnoreFrame())
++	if (afNeedIgnoreFrame() && !force)
+ 		return;
+ 
+ 	LOG(Af, Debug) << "Reset";
+@@ -269,15 +297,30 @@ bool AfAlgorithmBase::afIsOutOfFocus(af::ActiveState &state)
+ 		return false;
+ }
+ 
++/**
++ * \brief Initialise focus controls
++ * \param[in] focusControls The lens controls
++ */
++int AfAlgorithmBase::init(ControlInfoMap::Map &focusControls)
++{
++	focusControls[&controls::LensPosition] = ControlInfo(0.0f, 32.0f, 1.0f);
++	focusControls[&controls::AfMode] = ControlInfo(controls::AfModeValues, controls::AfModeContinuous);
++	focusControls[&controls::AfPause] = ControlInfo(controls::AfPauseValues, controls::AfPauseResume);
++	focusControls[&controls::AfTrigger] = ControlInfo(controls::AfTriggerValues, controls::AfTriggerCancel);
++
++	return 0;
++}
++
+ /**
+  * \brief Configure the algorithm and \a state
+  * \param[in] state The autofocus state
++ * \param[in] focusControls The autofocus controls
+  * \param[in] lensControls The lens controls
+  *
+  * The method just sets some initial variable values rather than performing real
+  * configuration but it is supposed to be called from IPA's `configure`.
+  */
+-void AfAlgorithmBase::configure(af::ActiveState &state, const ControlInfoMap &lensControls)
++void AfAlgorithmBase::configure(af::ActiveState &state, ControlInfoMap::Map &focusControls, const ControlInfoMap &lensControls)
+ {
+ 	/* Initial max focus step */
+ 	initMaxStep_ = kMaxFocusSteps;
+@@ -291,14 +334,28 @@ void AfAlgorithmBase::configure(af::ActiveState &state, const ControlInfoMap &le
+ 	state.maxVariance = 0;
+ 	/* The stable AF value flag. if it is true, the AF should be in a stable state. */
+ 	state.stable = false;
++	/* The default values of autofocus controls. */
++	state.controls.mode = controls::AfModeContinuous;
++	state.controls.pause = controls::AfPauseResume;
++	state.controls.trigger = controls::AfTriggerCancel;
+ 
+ 	const auto it = lensControls.find(V4L2_CID_FOCUS_ABSOLUTE);
+ 	if (it != lensControls.end()) {
+ 		const ControlInfo &focusInfo = it->second;
++		uint32_t minStep = 0;
++		if (!focusInfo.min().isNone())
++			minStep = static_cast<uint32_t>(focusInfo.min().get<int32_t>());
+ 		if (!focusInfo.max().isNone())
+ 			initMaxStep_ = static_cast<uint32_t>(focusInfo.max().get<int32_t>());
+ 		if (!focusInfo.def().isNone())
+ 			state.focus = static_cast<uint32_t>(focusInfo.def().get<int32_t>());
++		focusControls[&controls::LensPosition] =
++			ControlInfo(static_cast<float>(minStep),
++				    static_cast<float>(initMaxStep_),
++				    static_cast<float>(state.focus));
++		state.mode = af::AfMode::Auto;
++	} else {
++		state.mode = af::AfMode::None;
+ 	}
+ 
+ 	maxStep_ = initMaxStep_;
+@@ -307,6 +364,76 @@ void AfAlgorithmBase::configure(af::ActiveState &state, const ControlInfoMap &le
+ 		       << " focus=" << state.focus;
+ }
+ 
++/**
++ * \brief Set autofocus mode based on the current state of the controls
++ * \param[in] state The autofocus state
++ * \param[in] controls The autofocus controls
++ */
++void AfAlgorithmBase::queueRequest(af::ActiveState &state, const ControlList &controls)
++{
++	if (state.mode == af::AfMode::None)
++		return;
++
++	const auto &origMode = state.mode;
++
++	const auto &afMode = controls.get(controls::AfMode);
++	if (afMode)
++		state.controls.mode = afMode.value();
++	const auto &afPause = controls.get(controls::AfPause);
++	if (afPause)
++		state.controls.pause = afPause.value();
++	const auto &afTrigger = controls.get(controls::AfTrigger);
++	if (afTrigger)
++		state.controls.trigger = afTrigger.value();
++	switch (state.controls.mode) {
++	case controls::AfModeManual:
++		state.mode = af::AfMode::Manual;
++		break;
++	case controls::AfModeContinuous:
++		switch (state.controls.pause) {
++		case controls::AfPauseImmediate:
++			state.mode = af::AfMode::Manual;
++			break;
++		case controls::AfPauseResume:
++			/**
++			 * \todo This can reset the focus currently. It should continue from
++			 * the current focus point instead. Starting from the current point
++			 * rather than resetting is generally desirable.
++			 */
++			state.mode = af::AfMode::Auto;
++			break;
++		case controls::AfPauseDeferred:
++			state.mode = af::AfMode::Once;
++			break;
++		default:
++			LOG(Af, Warning) << "Unexpected AfPause value " << afPause.value();
++		}
++		break;
++	case controls::AfModeAuto:
++		switch (state.controls.trigger) {
++		case controls::AfTriggerStart:
++			state.mode = af::AfMode::Once;
++			break;
++		case controls::AfTriggerCancel:
++			state.mode = af::AfMode::Manual;
++			break;
++		default:
++			LOG(Af, Warning) << "Unexpected AfTrigger value " << afTrigger.value();
++		}
++		break;
++	default:
++		LOG(Af, Warning) << "Unexpected AfMode value " << afMode.value();
++	}
++
++	if (state.mode == af::AfMode::Manual) {
++		const auto &lensPosition = controls.get(controls::LensPosition);
++		if (lensPosition)
++			state.focus = focus_ = lensPosition.value();
++	} else if (origMode == af::AfMode::Manual) {
++		afReset(state, true);
++	}
++}
++
+ /**
+  * \brief Determine the max contrast image and lens position
+  * \param[in] state The autofocus state
+@@ -324,6 +451,13 @@ void AfAlgorithmBase::configure(af::ActiveState &state, const ControlInfoMap &le
+  */
+ void AfAlgorithmBase::process(af::ActiveState &state, double variance)
+ {
++	LOG(Af, Debug) << "Af mode: " << static_cast<unsigned int>(state.mode);
++
++	/* \todo Report metadata. */
++
++	if (state.mode == af::AfMode::None || state.mode == af::AfMode::Manual)
++		return;
++
+ 	currentVariance_ = variance;
+ 
+ 	if (!state.stable) {
+diff --git a/src/ipa/libipa/af.h b/src/ipa/libipa/af.h
+index e3f416846..08a002bc4 100644
+--- a/src/ipa/libipa/af.h
++++ b/src/ipa/libipa/af.h
+@@ -22,10 +22,23 @@ LOG_DECLARE_CATEGORY(Af)
+ 
+ namespace af {
+ 
++enum class AfMode {
++	None = 0,
++	Manual = 1,
++	Once = 2,
++	Auto = 3,
++};
++
+ struct ActiveState {
+ 	uint32_t focus;
+ 	double maxVariance;
+ 	bool stable;
++	AfMode mode;
++	struct {
++		int mode;
++		int pause;
++		int trigger;
++	} controls;
+ };
+ 
+ inline void prepareControls(ControlList &controls, int32_t focus)
+@@ -38,7 +51,9 @@ inline void prepareControls(ControlList &controls, int32_t focus)
+ class AfAlgorithmBase
+ {
+ public:
+-	void configure(af::ActiveState &state, const ControlInfoMap &lensControls);
++	int init(ControlInfoMap::Map &focusControls);
++	void configure(af::ActiveState &state, ControlInfoMap::Map &focusControls, const ControlInfoMap &lensControls);
++	void queueRequest(af::ActiveState &state, const ControlList &controls);
+ 	void process(af::ActiveState &state, double variance);
+ 	bool coarseCompleted() { return coarseCompleted_; }
+ 
+@@ -49,7 +64,7 @@ protected:
+ 	virtual void afCoarseScan(af::ActiveState &af);
+ 	void afFineScan(af::ActiveState &af);
+ 	virtual bool afScan(af::ActiveState &af, int min_step);
+-	void afReset(af::ActiveState &af);
++	void afReset(af::ActiveState &af, bool force = false);
+ 	bool afNeedIgnoreFrame();
+ 	void afIgnoreFrameReset();
+ 
+diff --git a/src/ipa/softisp/algorithms/af.cpp b/src/ipa/softisp/algorithms/af.cpp
+index 8d14e3142..d6304156b 100644
+--- a/src/ipa/softisp/algorithms/af.cpp
++++ b/src/ipa/softisp/algorithms/af.cpp
+@@ -24,16 +24,24 @@ int Af::init(IPAContext &context, [[maybe_unused]] const ValueNode &tuningData)
+ 	/* Informs that lens controls can get focus data */
+ 	context.afEnabled = true;
+ 
+-	return 0;
++	return afAlgo_.init(context.ctrlMap);
+ }
+ 
+ int Af::configure(IPAContext &context, const IPAConfigInfo &configInfo)
+ {
+-	afAlgo_.configure(context.activeState.af, configInfo.lensControls);
++	afAlgo_.configure(context.activeState.af, context.ctrlMap, configInfo.lensControls);
+ 
+ 	return 0;
+ }
+ 
++void Af::queueRequest(IPAContext &context,
++		      [[maybe_unused]] const uint32_t frame,
++		      [[maybe_unused]] IPAFrameContext &frameContext,
++		      const ControlList &controls)
++{
++	afAlgo_.queueRequest(context.activeState.af, controls);
++}
++
+ void Af::process(IPAContext &context,
+ 		 [[maybe_unused]] const uint32_t frame,
+ 		 [[maybe_unused]] IPAFrameContext &frameContext,
+diff --git a/src/ipa/softisp/algorithms/af.h b/src/ipa/softisp/algorithms/af.h
+index 881cb4475..ecf85a181 100644
+--- a/src/ipa/softisp/algorithms/af.h
++++ b/src/ipa/softisp/algorithms/af.h
+@@ -25,6 +25,10 @@ public:
+ 	int init(IPAContext &context, const ValueNode &tuningData) override;
+ 	int configure(IPAContext &context,
+ 		      const IPAConfigInfo &configInfo) override;
++	void queueRequest(IPAContext &context,
++			  const uint32_t frame,
++			  IPAFrameContext &frameContext,
++			  const ControlList &controls) override;
+ 	void process(IPAContext &context, const uint32_t frame,
+ 		     IPAFrameContext &frameContext,
+ 		     const SwIspStats *stats,
+diff --git a/src/ipa/softisp/softisp.cpp b/src/ipa/softisp/softisp.cpp
+index 50e39c63e..4abd0e431 100644
+--- a/src/ipa/softisp/softisp.cpp
++++ b/src/ipa/softisp/softisp.cpp
+@@ -258,8 +258,8 @@ void IPASoftIsp::processStats(const uint32_t frame,
+ 	ControlList ctrls(context_.sensorControls);
+ 	agc::prepareControls(ctrls, context_.camHelper.get(),
+ 			     frameContext.agc.exposure, frameContext.agc.gain);
+ 	ControlList lensCtrls(context_.lensControls);
+-	if (context_.afEnabled)
++	if (context_.afEnabled && context_.activeState.af.mode != af::AfMode::None)
+ 		af::prepareControls(lensCtrls, context_.activeState.af.focus);
+ 	setSensorControls.emit(ctrls, lensCtrls);
+ }
+
+From patchwork Wed Dec  9 09:22:48 2026
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+X-Patchwork-Submitter: Milan Zamazal <mzamazal@redhat.com>
+X-Patchwork-Id: 29213
+Return-Path: <libcamera-devel-bounces@lists.libcamera.org>
+X-Original-To: parsemail@patchwork.libcamera.org
+Delivered-To: parsemail@patchwork.libcamera.org
+Received: from lancelot.ideasonboard.com (lancelot.ideasonboard.com
+	[92.243.16.209])
+	by patchwork.libcamera.org (Postfix) with ESMTPS id 303EBBE080
+	for <parsemail@patchwork.libcamera.org>;
+	Wed,  9 Dec 2026 09:23:32 +0000 (UTC)
+Received: from lancelot.ideasonboard.com (localhost [IPv6:::1])
+	by lancelot.ideasonboard.com (Postfix) with ESMTP id D1FB36AB54;
+	Wed,  9 Dec 2026 10:23:31 +0100 (CET)
+Authentication-Results: lancelot.ideasonboard.com; dkim=pass (1024-bit key;
+	unprotected) header.d=redhat.com header.i=@redhat.com
+	header.b="BVhr5eib"; dkim-atps=neutral
+Received: from us-smtp-delivery-124.mimecast.com
+	(us-smtp-delivery-124.mimecast.com [170.10.133.124])
+	by lancelot.ideasonboard.com (Postfix) with ESMTPS id AE1846AB0B
+	for <libcamera-devel@lists.libcamera.org>;
+	Wed,  9 Dec 2026 10:23:30 +0100 (CET)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=redhat.com;
+	s=mimecast20190719; t=1796808210;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:
+	to:to:cc:cc:mime-version:mime-version:content-type:content-type:
+	content-transfer-encoding:content-transfer-encoding:
+	in-reply-to:in-reply-to:references:references;
+	bh=xpXqv19rsDb5dtReuuDhm25iH5HnbkMZTOBxmrqKEKk=;
+	b=BVhr5eib0H6WzF8HqYp5BV2SCnpib9YVYV8/fjuVm2WvX+wUHjzvP0pFGjhSZuuHGiApZ0
+	b7BqfJ2CDaqjIWxsreqDDDzkj2Ex4dZb9D0RlXb+K/22OKy+YKZ2NTxP0gTeyl4XIm7wbG
+	RTZGV9n6vBKib/liWfofFaEpd79+LZY=
+X-MC-Rep: binary re single
+Received: from mx-prod-mc-06.mail-002.prod.us-west-2.aws.redhat.com
+	(ec2-35-165-154-97.us-west-2.compute.amazonaws.com [35.165.154.97])
+	by relay.mimecast.com with ESMTP with STARTTLS with 8BITMIME
+	(version=TLSv1.3,
+	cipher=TLS_AES_256_GCM_SHA384) id us-mta-144-wUSnljDbNT6U4HtqtOQkTg-1;
+	Wed, 9 Dec 2026 09:23:25 +0000
+X-MC-Unique: wUSnljDbNT6U4HtqtOQkTg-1
+X-Mimecast-MFC-AGG-ID: wUSnljDbNT6U4HtqtOQkTg_1796808203
+Received: from mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com
+	(mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com [10.30.177.4])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	key-exchange X25519 server-signature RSA-PSS (2048 bits)
+	server-digest SHA256) (No client certificate requested)
+	by mx-prod-mc-06.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTPS id C6159180075E; Wed,  9 Dec 2026 09:23:23 +0000 (UTC)
+Received: from mzamazal-thinkpadp1gen7.tpbc.com
+	(headnet03.pony-001.prod.rdu2.dc.redhat.com [10.4.224.30])
+	by mx-prod-int-01.mail-002.prod.us-west-2.aws.redhat.com (Postfix)
+	with ESMTP id 29B043000B56; Wed,  9 Dec 2026 09:23:21 +0000 (UTC)
+From: Milan Zamazal <mzamazal@redhat.com>
+To: libcamera-devel@lists.libcamera.org
+Cc: Milan Zamazal <mzamazal@redhat.com>, =?utf-8?b?QmFybmFiw6FzIFDFkWN6?=
+	=?utf-8?q?e?= <barnabas.pocze@ideasonboard.com>, Kieran Bingham
+	<kieran.bingham@ideasonboard.com>, Robert Mader
+	<robert.mader@collabora.com>, Jayden Milne <me@jayd.ml>
+Subject: [PATCH v4 17/17] ipa: softisp: Enable Af algorithm
+Date: Wed,  9 Dec 2026 10:22:48 +0100
+Message-ID: <20261209092248.22612-18-mzamazal@redhat.com>
+In-Reply-To: <20261209092248.22612-13-mzamazal@redhat.com>
+References: <20261209092248.22612-13-mzamazal@redhat.com>
+MIME-Version: 1.0
+X-Scanned-By: MIMEDefang 3.4.1 on 10.30.177.4
+X-Mimecast-Spam-Score: 0
+X-Mimecast-MFC-PROC-ID: 7OpbYTj_s0Gsyt7joeT1LpEd74d0W1t_2HxWLZeMIC4_1796808203
+X-Mimecast-Originator: redhat.com
+content-type: text/plain; charset="US-ASCII"; x-default=true
+X-BeenThere: libcamera-devel@lists.libcamera.org
+X-Mailman-Version: 2.1.29
+Precedence: list
+List-Id: <libcamera-devel.lists.libcamera.org>
+List-Unsubscribe: <https://lists.libcamera.org/options/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=unsubscribe>
+List-Archive: <https://lists.libcamera.org/pipermail/libcamera-devel/>
+List-Post: <mailto:libcamera-devel@lists.libcamera.org>
+List-Help: <mailto:libcamera-devel-request@lists.libcamera.org?subject=help>
+List-Subscribe: <https://lists.libcamera.org/listinfo/libcamera-devel>,
+	<mailto:libcamera-devel-request@lists.libcamera.org?subject=subscribe>
+Errors-To: libcamera-devel-bounces@lists.libcamera.org
+
+Now when the autofocus algorithm starts doing something usable with
+software ISP, let's enable it there.
+
+Signed-off-by: Milan Zamazal <mzamazal@redhat.com>
+---
+ src/ipa/softisp/data/uncalibrated.yaml | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/ipa/softisp/data/uncalibrated.yaml b/src/ipa/softisp/data/uncalibrated.yaml
+index 53d3792a2..b20ef2d95 100644
+--- a/src/ipa/softisp/data/uncalibrated.yaml
++++ b/src/ipa/softisp/data/uncalibrated.yaml
+@@ -4,7 +4,7 @@
+ version: 1
+ algorithms:
+   - BlackLevel:
+-  # - Af:
++  - Af:
+   - Awb:
+   # Color correction matrices can be defined here. The CCM algorithm
+   # has a significant performance impact, and should only be enabled
